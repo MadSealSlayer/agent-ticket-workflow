@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import config, util
 
-OUR_SKILLS = ("ticket-setup", "ticket", "ticket-investigation", "ticket-audit",
+OUR_SKILLS = ("ticket-setup", "ticket", "ticket-investigation", "ticket-audit", "plan-review",
               "project-context-loading", "project-context-updating", "ste-writing", "jira")
 SKILL_DIRS = (".claude/skills", ".agents/skills", ".codex/skills", ".opencode/skills", ".cursor/skills")
 COMMAND_DIRS = (".claude/commands", ".codex/prompts", ".opencode/command", ".cursor/commands")

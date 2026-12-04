@@ -115,6 +115,7 @@
     "ticket": "ticket",
     "ticket-investigation": "ticket-investigation",
     "ticket-audit": "ticket-audit",
+    "plan-review": "plan-review",
     "project-context-loading": null,
     "project-context-updating": null,
     "ste-writing": null,

@@ -58,7 +58,7 @@ from . import config, util
 MANIFEST = ".atw/install-manifest.json"
 BOOTSTRAP = ".atw/staging/bootstrap.json"
 CORE_DEST = ".atw/core"
-SKILL_NAMES = ("ticket-setup", "ticket", "ticket-investigation", "ticket-audit",
+SKILL_NAMES = ("ticket-setup", "ticket", "ticket-investigation", "ticket-audit", "plan-review",
                "project-context-loading", "project-context-updating", "ste-writing", "jira")
 TEXT_EXT = (".md", ".txt", ".json", ".py")
 BEGIN, END = "<!-- atw:begin -->", "<!-- atw:end -->"
