@@ -76,7 +76,9 @@
       "min_planned_files": 8,
       "min_proof_ids": 8,
       "recheck_after_rounds": 2,
-      "ignore": ["test-results/"]
+      "ignore": [
+        "test-results/"
+      ]
     },
     "context": {
       "enabled": false,
@@ -84,8 +86,16 @@
     },
     "guards": {
       "git": {
-        "deny": ["reset-hard", "push-force", "rebase", "clean-force", "commit-amend"],
-        "ask": ["push"]
+        "deny": [
+          "reset-hard",
+          "push-force",
+          "rebase",
+          "clean-force",
+          "commit-amend"
+        ],
+        "ask": [
+          "push"
+        ]
       },
       "git_add_data": true,
       "test_delete": true,
@@ -108,6 +118,32 @@
       "start_transition": null,
       "in_progress_aliases": [],
       "import_dir": "tickets"
+    },
+    "parallel": {
+      "default": "on",
+      "max_children": 4,
+      "angles": [
+        "correctness",
+        "intent",
+        "integration"
+      ],
+      "reviewers": {
+        "claude": {
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
+          "options": {
+            "reasoningEffort": "medium",
+            "serviceTier": "priority"
+          }
+        },
+        "codex": {
+          "provider": "claudeAgent",
+          "model": "claude-opus-5-5",
+          "options": {
+            "effort": "medium"
+          }
+        }
+      }
     }
   },
   "skills": {

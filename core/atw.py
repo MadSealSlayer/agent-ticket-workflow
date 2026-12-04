@@ -391,7 +391,8 @@ def cmd_plan_review_packet(root: Path, cfg: dict, args) -> int:
     reviewer = ((cfg.get("parallel") or {}).get("reviewers") or {}).get(run.get("host") or "", {})
     out(f"{_ref(run)}: plan review {info['round']} packet: {info['packet']}")
     out(f"  report: {info['report']}  (the reviewer writes this; its last line is VERDICT: CLEAN|FINDINGS)")
-    who = (f"{reviewer.get('provider')} {reviewer.get('model')}" if reviewer else "an agent of the other provider")
+    who = (f"{reviewer.get('provider')} {reviewer.get('model')} with options {json.dumps(reviewer.get('options') or {})}"
+           if reviewer else "an agent of the other provider")
     out(f"NEXT: hand ONLY the packet path to {who} with no part of this conversation (plan-review skill, "
         "Part 1). Then fix or decline each finding and show the plan with that table.")
     return 0
