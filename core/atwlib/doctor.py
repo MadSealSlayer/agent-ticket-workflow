@@ -217,9 +217,10 @@ def run(root: Path, run_commands: bool = False) -> int:
             if k == "ignore" and Path(rel).is_absolute():
                 r.warn(f"linked worktree: our ignore block is in {rel}, which is shared with the main checkout "
                        "and every other worktree - the same paths are hidden from git there too")
-        for event in ("stop", "guard", "planmode", "planproposed"):
+        for event in ("stop", "guard", "planmode", "planproposed", "sessionstart"):
             res = subprocess.run([sys.executable, str(root / ".atw/core/atw.py"), "hook", event],
-                                 input="{}", capture_output=True, text=True, cwd=root,
+                                 input="{}", capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 cwd=root,
                                  env={**os.environ, "ATW_PROJECT_DIR": str(root)})
             if res.returncode != 0:
                 r.fail(f"hook '{event}' exited {res.returncode}: {res.stderr.strip()[:200]}")

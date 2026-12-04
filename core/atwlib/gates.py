@@ -260,7 +260,7 @@ def _json_payload(text: str):
 
 def _lint_findings(root: Path, output: str, fmt: str) -> list[dict] | None:
     data = _json_payload(output)
-    if data is None:
+    if not isinstance(data, list):  # ruff and eslint JSON reports are lists
         return None
     findings = []
     if fmt == "ruff-json":
@@ -295,11 +295,15 @@ def eval_lint(root: Path, cfg: dict, run: dict) -> dict:
         if res["returncode"] == 0:
             return _ok("clean", command=res["command"])
         return _fail(f"lint failed: {runner.tail(res['output'], 3)}", command=res["command"])
+    # A JSON linter prints a list also when it is clean, and exits 0 (clean) or 1 (findings).
+    # Anything else - no list, an unreadable one, another exit code - is a tool failure, never a pass.
+    if res["returncode"] not in (0, 1):
+        return _fail(f"lint tool failed (exit {res['returncode']}): {runner.tail(res['output'], 3)}",
+                     command=res["command"])
     findings = _lint_findings(root, res["stdout"], fmt)
     if findings is None:
-        if res["returncode"] == 0:
-            return _ok("clean", command=res["command"])
-        return _fail(f"lint output was not {fmt}: {runner.tail(res['output'], 3)}", command=res["command"])
+        return _fail(f"lint output was not {fmt}: {runner.tail(res['output'], 3) or '(no output)'}",
+                     command=res["command"])
     if lint.get("changed_lines_only", True):
         # Pre-existing findings on untouched lines are not this run's problem.
         ranges = util.changed_line_ranges(root, run.get("baseline_ref"), files)
