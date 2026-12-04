@@ -234,6 +234,9 @@ reasoning. Follow the ticket-audit skill for the five checks and the report form
 
 ## Settled decisions (do not re-raise)
 
+The user made these decisions after the ticket was written. Where one changes the ticket's
+wording, the decision is the requirement: a change that follows it is not a finding.
+
 {_decisions_md(run)}
 {delta}
 ## Report
@@ -342,6 +345,9 @@ or reasoning. Follow the ticket-audit skill for the checks and the report format
 {_ticket_text(root, run)}
 
 ## Settled decisions (do not re-raise)
+
+The user made these decisions after the ticket was written. Where one changes the ticket's
+wording, the decision is the requirement: a change that follows it is not a finding.
 
 {_decisions_md(run)}
 
@@ -550,6 +556,15 @@ You did not write this change. Do not read or ask for the author's plan or reaso
 ## Requirements (ticket, verbatim)
 
 {_ticket_text(root, run)}
+
+## Settled decisions (they override the ticket's wording)
+
+The user made these decisions after the ticket was written. Where one changes what the ticket
+says (for example the ticket asks for a new page and a decision says a modal), check the
+change against the decision, not the ticket's words. Behavior that follows a decision is
+never a failure; name the decision in that line of the report.
+
+{_decisions_md(run)}
 
 ## Report
 
