@@ -30,6 +30,7 @@ def python_config(**overrides) -> dict:
     mt = str(MINITEST).replace("\\", "/")
     cfg = {
         "schema_version": 1,
+        "parallel": {"default": "off"},
         "python": f'"{PY}"',
         "protected_paths": ["src/"],
         "test_paths": ["tests/"],

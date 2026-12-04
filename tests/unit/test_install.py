@@ -150,14 +150,14 @@ class FreshInstall(InstallBase):
         self.assertEqual(agents_md.count("<!-- atw:begin -->"), 1)
 
         edited = self.root / ".claude/skills/ticket/SKILL.md"
-        edited.write_text(edited.read_text(encoding="utf-8") + "\nlocal note\n", encoding="utf-8")
+        edited.write_text(edited.read_text(encoding="utf-8") + "\natw-test-local-edit\n", encoding="utf-8")
         r = self.apply(plan)
         self.assertEqual(r.returncode, 1)
         self.assertIn("edited locally", r.stdout)
-        self.assertIn("local note", edited.read_text(encoding="utf-8"))
+        self.assertIn("atw-test-local-edit", edited.read_text(encoding="utf-8"))
         r = self.apply(self.plan(overwrite_modified=[".claude/skills/ticket/SKILL.md"]))
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertNotIn("local note", edited.read_text(encoding="utf-8"))
+        self.assertNotIn("atw-test-local-edit", edited.read_text(encoding="utf-8"))
 
     def test_renamed_skill_removes_old_unedited_copy(self):
         self.install()

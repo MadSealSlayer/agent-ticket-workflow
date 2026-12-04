@@ -217,6 +217,15 @@ def planproposed(raw: str) -> tuple[int, str]:
         if not state.open_runs(root):
             return 0, ""
         key = state.planmode_key(root, payload.get("session_id"))
+        if key and tool == "AskUserQuestion":
+            # Parallel mode: the plan reaches the user only after its plan review (plan-review skill).
+            from . import packets, parallel
+            run = state.run_for_hook(root, payload.get("session_id"))
+            if run and run.get("kind") == "code" and parallel.is_on(root, config.load(root), run):
+                done, why = packets.plan_review_done(root, run)
+                if not done:
+                    return 0, _decision("deny", f"{run['ticket']}: parallel mode is on, and this plan has no plan "
+                                                f"review yet. {why}. Then ask the Plan question again.")
         if key:
             state.write_proposal(root, key, session_id=payload.get("session_id"),
                                  tool_use_id=payload.get("tool_use_id") if tool == "AskUserQuestion" else None,

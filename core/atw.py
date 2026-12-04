@@ -209,6 +209,12 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
     if not files:
         raise state.RunError('plan needs --files "a,b" - the files this ticket will touch')
     evidence: dict = {"files": files}
+    from atwlib import parallel
+    if parallel.is_on(root, cfg, run):
+        done, why = packets.plan_review_done(root, run)
+        if not done:
+            raise state.RunError(f"parallel mode is on: the plan needs its plan review first - {why}")
+        evidence["plan_review"] = why
     if args.no_plan_mode:
         if util.in_t3() and run.get("host") == "claude":
             raise state.RunError("--no-plan-mode is not available in T3 Code, where no plan mode is used - ask the "
@@ -325,7 +331,20 @@ def cmd_decide(root: Path, cfg: dict, args) -> int:
 
 def cmd_review_packet(root: Path, cfg: dict, args) -> int:
     run, root = _select(root, args)
-    info = packets.review_packet(root, cfg, run)
+    info = packets.review_packet(root, cfg, run, whole=args.whole)
+    if info.get("angles"):
+        out(f"{_ref(run)}: review round {info['round']} - parallel mode, {len(info['angles'])} angle packets on "
+            f"one patch ({info['patch']})")
+        for a in info["angles"]:
+            out(f"  {a['angle']} packet: {a['packet']}")
+            out(f"  {a['angle']} report: {a['report']}")
+        out("NEXT: start one FRESH reviewer per angle at the same time (the ticket skill names who), each with "
+            "only its packet path. Then accept each report: atw accept-review --report <path>. "
+            + ("If a reviewer fails, mark its angle: atw accept-review --missing <angle> --why \"...\" (needs "
+               "two accepted angles), or make one whole-diff packet: atw review-packet --whole"
+               if run.get("host") == "claude" else
+               "Every angle must be accepted; if one fails, make one whole-diff packet: atw review-packet --whole"))
+        return 0
     out(f"{_ref(run)}: review round {info['round']} packet written")
     out(f"  packet: {info['packet']}")
     out(f"  patch:  {info['patch']}")
@@ -340,8 +359,49 @@ def cmd_accept_review(root: Path, cfg: dict, args) -> int:
     run, root = _select(root, args)
     if bool(args.override) != bool(args.user_approved):
         raise state.RunError("--override and --user-approved go together")
-    res = packets.accept_review(root, cfg, run, _given_path(root, args.report), args.override, args.user_approved)
-    out(f"{_ref(run)}: audit passed - {res['reason']}")
+    if args.missing:
+        res = packets.accept_missing(root, cfg, run, args.missing, args.why)
+    elif args.report:
+        res = packets.accept_review(root, cfg, run, _given_path(root, args.report), args.override, args.user_approved)
+    else:
+        raise state.RunError("accept-review needs --report <path> (or --missing <angle> --why \"...\")")
+    state_now = ((run.get("gates") or {}).get("audit") or {}).get("state")
+    out(f"{_ref(run)}: {'audit passed' if state_now == 'passed' else 'accepted'} - {res['reason']}")
+    return 0
+
+
+def cmd_parallel(root: Path, cfg: dict, args) -> int:
+    from atwlib import parallel
+    run = None
+    if args.run or args.ticket:
+        run, root = _select(root, args)
+    if args.action != "status":
+        on = args.action == "on"
+        if run is not None:
+            parallel.set_run(root, run, on)
+        else:
+            parallel.set_global(root, on)
+    out("on" if parallel.is_on(root, cfg, run) else "off")
+    return 0
+
+
+def cmd_plan_review_packet(root: Path, cfg: dict, args) -> int:
+    run, root = _select(root, args)
+    info = packets.plan_review_packet(root, cfg, run, _given_path(root, args.plan_file))
+    reviewer = ((cfg.get("parallel") or {}).get("reviewers") or {}).get(run.get("host") or "", {})
+    out(f"{_ref(run)}: plan review {info['round']} packet: {info['packet']}")
+    out(f"  report: {info['report']}  (the reviewer writes this; its last line is VERDICT: CLEAN|FINDINGS)")
+    who = (f"{reviewer.get('provider')} {reviewer.get('model')}" if reviewer else "an agent of the other provider")
+    out(f"NEXT: hand ONLY the packet path to {who} with no part of this conversation (plan-review skill, "
+        "Part 1). Then fix or decline each finding and show the plan with that table.")
+    return 0
+
+
+def cmd_plan_review_skip(root: Path, cfg: dict, args) -> int:
+    run, root = _select(root, args)
+    run["plan_review"] = {"skipped": args.why, "ts": util.now_iso()}
+    state.save(root, run)
+    out(f"{_ref(run)}: plan review not run - {args.why}. Say so at the top of the plan.")
     return 0
 
 
@@ -619,11 +679,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--verdict", required=True, choices=state.DECIDE_VERDICTS)
     s.add_argument("--why", required=True)
 
-    add("review-packet", cmd_review_packet, help="write a clean-room review packet (code)")
+    s = add("review-packet", cmd_review_packet, help="write a clean-room review packet (code)")
+    s.add_argument("--whole", action="store_true",
+                   help="one whole-diff packet; replaces a pending angle round")
     s = add("accept-review", cmd_accept_review, help="accept a review report")
-    s.add_argument("--report", required=True)
+    s.add_argument("--report")
+    s.add_argument("--missing", help="an angle of the pending round that has no report (Claude route)")
+    s.add_argument("--why")
     s.add_argument("--override", help="open Warning items the user accepts")
     s.add_argument("--user-approved", help="the user's approval, in their words")
+    s = add("parallel", cmd_parallel, help="parallel mode: status, on or off (all work, or one run with --run)")
+    s.add_argument("action", choices=("status", "on", "off"))
+    s = add("plan-review-packet", cmd_plan_review_packet, help="write a plan review packet (parallel mode)")
+    s.add_argument("--plan-file", required=True)
+    s = add("plan-review-skip", cmd_plan_review_skip, help="record why the plan review did not run")
+    s.add_argument("--why", required=True)
     add("verify-packet", cmd_verify_packet, help="write a realistic-verification packet (big code runs)")
     s = add("accept-verify", cmd_accept_verify, help="accept a realistic-verification report")
     s.add_argument("--report", required=True)

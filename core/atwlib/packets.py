@@ -90,6 +90,58 @@ def _decisions_md(run: dict) -> str:
 
 # --------------------------------------------------------------------------- review
 
+def plan_review_dir(root: Path, run: dict) -> Path:
+    return _dir(root, run, "plan-review")
+
+
+def plan_review_packet(root: Path, cfg: dict, run: dict, plan_file: Path) -> dict:
+    """A clean-context plan review by the other provider (the plan-review skill, Part 2)."""
+    if run.get("kind") != "code":
+        raise state.RunError("the plan review applies to code runs")
+    if not plan_file.is_file():
+        raise state.RunError(f"plan file not found: {plan_file}")
+    d = plan_review_dir(root, run)
+    n = len(list(d.glob("packet-*.md"))) + 1
+    if n > 2:
+        raise state.RunError("the plan review runs once, plus one re-review - show the plan with what is "
+                             "still open")
+    plan_copy = d / f"plan-{n}.md"
+    plan_copy.write_bytes(plan_file.read_bytes())
+    ticket_copy = d / "ticket.md"
+    ticket_copy.write_text(_ticket_text(root, run) + "\n", encoding="utf-8", newline="\n")
+    decisions = d / "decisions.md"
+    decisions.write_text(_decisions_md(run) + "\n", encoding="utf-8", newline="\n")
+    report = d / f"report-{n}.md"
+    previous = d / f"report-{n - 1}.md"
+    packet = d / f"packet-{n}.md"
+    packet.write_text(f"""# Plan review packet {n}
+
+Read the plan-review skill, Part 2, and follow it{' as a RE-REVIEW' if n > 1 else ''}.
+Requirement: {util.posix(ticket_copy)}
+Plan: {util.posix(plan_copy)}
+Settled decisions: {util.posix(decisions)}
+{f'First report: {util.posix(previous)}' + chr(10) if n > 1 else ''}Report path: {util.posix(report)}
+""", encoding="utf-8", newline="\n")
+    return {"round": n, "packet": util.posix(packet), "report": util.posix(report)}
+
+
+_VERDICT = re.compile(r"^VERDICT: (CLEAN|FINDINGS)\s*$")
+
+
+def plan_review_done(root: Path, run: dict) -> tuple[bool, str]:
+    """A report of this run whose last non-empty line is a VERDICT, or a recorded skip."""
+    if (run.get("plan_review") or {}).get("skipped"):
+        return True, f"not run - {run['plan_review']['skipped']}"
+    d = state.run_dir(root, run["ticket"], run["run_id"]) / "plan-review"
+    for report in sorted(d.glob("report-*.md")) if d.is_dir() else []:
+        lines = [x for x in report.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+        if lines and _VERDICT.match(lines[-1].strip()):
+            return True, f"{lines[-1].strip()} ({report.name})"
+    return False, ("no plan review yet - run `atw plan-review-packet --plan-file <plan>` and hand the packet to "
+                   "the other provider (plan-review skill), or `atw plan-review-skip --why \"<reason>\"` when no "
+                   "other provider is available")
+
+
 def _require_gates_before_review(root: Path, cfg: dict, run: dict, what: str) -> None:
     report = gates.evaluate_required(root, cfg, run)
     blocking = [n for n in ("plan", "red", "tests", "lint", "deps", "simplify")
@@ -108,11 +160,35 @@ def _sections(text: str) -> dict:
     return out
 
 
-def review_packet(root: Path, cfg: dict, run: dict) -> dict:
+ANGLE_FOCUS = {
+    "correctness": "correctness and edge cases, and error handling (checks 2 and 3 of the ticket-audit skill)",
+    "intent": "intent: requirement gaps, and whether each test asserts the new behavior (check 1)",
+    "integration": "side effects and integration, and population and denominator (checks 4 and 5)",
+}
+
+
+def _pending_roster(run: dict) -> dict | None:
+    rounds = run.get("review_rounds") or []
+    last = rounds[-1] if rounds else None
+    if last and last.get("roster") and not last.get("retired") and \
+            ((run.get("gates") or {}).get("audit") or {}).get("state") != "passed":
+        return last
+    return None
+
+
+def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False) -> dict:
     if run.get("kind") != "code":
         raise state.RunError("a clean-room review applies to code runs only")
     _require_gates_before_review(root, cfg, run, "review")
+    from . import parallel
     rounds = run.setdefault("review_rounds", [])
+    pending = _pending_roster(run)
+    if pending is not None:
+        # A whole-diff packet (asked for, or because the mode went off) replaces the roster:
+        # a late angle report can never land in the gate after that.
+        pending["retired"] = util.now_iso()
+    angles = [] if whole or pending is not None or rounds or not parallel.is_on(root, cfg, run) \
+        else parallel.angles(cfg)
     n = len(rounds) + 1
     d = _dir(root, run, "reviews")
     patch = gates.diff_text(root, cfg, run)
@@ -133,6 +209,9 @@ def review_packet(root: Path, cfg: dict, run: dict) -> dict:
             "since the previous round (compare with `{prev_patch}`).\n\nOpen items from round {p}:\n{items}\n"
         ).format(n=n, p=prev["round"], prev_patch=util.rel(root, d / f"review-{prev['round']}.diff.patch"),
                  items="\n".join(f"- {i}" for i in prev_open) or "- (none recorded)")
+
+    if angles:
+        return _angle_roster(root, cfg, run, n, d, patch_path, sha, angles)
 
     body = f"""packet: {packet_id}
 ticket: {run['ticket']}
@@ -183,7 +262,11 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
     text = report_path.read_text(encoding="utf-8", errors="replace")
     parsed = parse_report(text)
     pid = parsed["fields"].get("packet")
-    rnd = next((r for r in run.get("review_rounds") or [] if r["packet_id"] == pid), None)
+    angle = _roster_entry(run, pid)
+    if angle and angle[0].get("retired"):
+        raise state.RunError("this angle packet's round was replaced by a whole-diff review - its report no "
+                             "longer counts")
+    rnd = angle[0] if angle else next((r for r in run.get("review_rounds") or [] if r["packet_id"] == pid), None)
     if not rnd:
         raise state.RunError("the report's `packet:` line does not match any packet of this run")
     reviewer = parsed["fields"].get("reviewer")
@@ -208,6 +291,15 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
         state.save(root, run)
         raise state.RunError("review has open blocking items - fix them, then make a new packet:\n  "
                              + "\n  ".join(open_items))
+    if angle:
+        entry = angle[1]
+        entry["accepted"] = {"reviewer": reviewer, "report": util.rel(root, report_path), "ts": util.now_iso(),
+                             "nit_open": len(parsed["nit_open"]), **({"override": override_items} if open_items else {})}
+        if open_items:
+            evidence["override"] = {"items": override_items, "user_approval": user_approval}
+            state.append_decision(run, override_items, "accepted-tradeoff", f"user approved: {user_approval}")
+        res = _record_roster(root, run, rnd)
+        return {"reason": f"angle {entry['angle']} accepted - {res['reason']}", **evidence}
     reason = f"clean per review round {rnd['round']} ({len(parsed['nit_open'])} nit open)"
     if open_items:
         reason = f"open Warning(s) accepted by the user: {override_items}"
@@ -217,6 +309,127 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
                                             "reason": reason, "evidence": evidence}
     state.save(root, run)
     return {"reason": reason, **evidence}
+
+
+def _angle_roster(root: Path, cfg: dict, run: dict, n: int, d: Path, patch_path: Path, sha: str,
+                  angles: list[str]) -> dict:
+    """Round 1 in parallel mode: one packet per angle on the same frozen patch."""
+    roster = []
+    for angle in angles:
+        packet_id = uuid.uuid4().hex[:12]
+        packet_path = d / f"review-{n}.{angle}.packet.md"
+        report_path = d / f"review-{n}.{angle}.report.md"
+        focus = ANGLE_FOCUS.get(angle, angle)
+        body = f"""packet: {packet_id}
+ticket: {run['ticket']}
+run: {run['run_id']}
+round: {n}
+angle: {angle}
+implementer: {run.get('actor')}
+diff_sha256: {sha}
+patch: {util.rel(root, patch_path)}
+report: {util.rel(root, report_path)}
+
+# Clean-room review packet - Angle: {angle}
+
+You are one of {len(angles)} reviewers of a change you did not write; each reviews the same
+patch from one angle. Yours: {focus}. Report only findings from this angle. Use only this
+packet, the patch file, and the repository itself. Do not ask for, or read, the author's plan
+or reasoning. Follow the ticket-audit skill for the checks and the report format.
+
+## Requirements (ticket, verbatim)
+
+{_ticket_text(root, run)}
+
+## Settled decisions (do not re-raise)
+
+{_decisions_md(run)}
+
+## Report
+
+Write the report to `{util.rel(root, report_path)}`. Its first lines must be:
+
+    packet: {packet_id}
+    reviewer: <your reviewer id - not "{run.get('actor')}">
+
+and it must contain `## Critical - blocks merge`, `## Warning - blocks merge`
+and `## Nit` headings (keep a heading even when it has no items), with each
+finding as a `- [ ]` checkbox.
+"""
+        packet_path.write_text(body, encoding="utf-8", newline="\n")
+        roster.append({"angle": angle, "packet_id": packet_id, "packet": util.rel(root, packet_path),
+                       "report": util.rel(root, report_path), "accepted": None, "missing": None})
+    run.setdefault("review_rounds", []).append({
+        "round": n, "packet_id": None, "diff_sha": sha, "created_at": util.now_iso(), "roster": roster,
+        "packet": None, "report": None})
+    state.save(root, run)
+    return {"round": n, "angles": roster, "patch": util.rel(root, patch_path), "diff_sha": sha}
+
+
+def _roster_entry(run: dict, packet_id: str | None) -> tuple[dict, dict] | None:
+    for rnd in run.get("review_rounds") or []:
+        for entry in rnd.get("roster") or []:
+            if packet_id and entry["packet_id"] == packet_id:
+                return rnd, entry
+    return None
+
+
+def _roster_complete(run: dict, rnd: dict) -> tuple[bool, str]:
+    """Claude route: every angle accepted, or at least two accepted and the rest missing.
+    Codex and other hosts: every angle accepted (adopted from the backend's two routes)."""
+    roster = rnd["roster"]
+    accepted = [e["angle"] for e in roster if e.get("accepted")]
+    missing = [e["angle"] for e in roster if e.get("missing")]
+    waiting = [e["angle"] for e in roster if not e.get("accepted") and not e.get("missing")]
+    if not waiting and (not missing or (run.get("host") == "claude" and len(accepted) >= 2)):
+        return True, (f"round {rnd['round']}: angles accepted: {', '.join(accepted)}"
+                      + (f"; missing: {', '.join(missing)}" if missing else ""))
+    return False, f"round {rnd['round']}: {len(accepted)}/{len(roster)} angles accepted; waiting for: " \
+                  f"{', '.join(waiting) or '-'}"
+
+
+def _record_roster(root: Path, run: dict, rnd: dict) -> dict:
+    done, reason = _roster_complete(run, rnd)
+    if done:
+        run.setdefault("gates", {})["audit"] = {
+            "state": "passed", "by": "script", "ts": util.now_iso(), "reason": f"clean per {reason}",
+            "evidence": {"round": rnd["round"], "diff_sha": rnd["diff_sha"],
+                         "angles": [{k: e[k] for k in ("angle", "packet_id", "accepted", "missing")}
+                                    for e in rnd["roster"]]}}
+    else:
+        run.setdefault("gates", {})["audit"] = {"state": "pending", "by": "script", "ts": util.now_iso(),
+                                                "reason": reason}
+    state.save(root, run)
+    return {"reason": reason, "done": done}
+
+
+def accept_missing(root: Path, cfg: dict, run: dict, angle: str, why: str) -> dict:
+    """An angle of the pending roster has no report (the child failed or timed out). Allowed
+    only on the Claude route, only when its report is absent or has no open item."""
+    rnd = _pending_roster(run)
+    if rnd is None:
+        raise state.RunError("no pending angle review round")
+    entry = next((e for e in rnd["roster"] if e["angle"] == angle), None)
+    if entry is None:
+        raise state.RunError(f"angle '{angle}' is not in the roster ({', '.join(e['angle'] for e in rnd['roster'])})")
+    if entry.get("accepted"):
+        raise state.RunError(f"angle '{angle}' already has an accepted report")
+    if run.get("host") != "claude":
+        raise state.RunError("this host needs every angle accepted; for a failed angle, make one whole-diff "
+                             "packet instead (atw review-packet --whole)")
+    report = util.home_root(root) / entry["report"] if not Path(entry["report"]).is_absolute() else Path(entry["report"])
+    if report.exists():
+        try:
+            parsed = parse_report(report.read_text(encoding="utf-8"))
+        except Exception:
+            raise state.RunError(f"cannot read {entry['report']} now - try again later; never edit a report")
+        if parsed["critical_open"] or parsed["warning_open"] or parsed["nit_open"]:
+            raise state.RunError(f"{entry['report']} has an open item: the reviewer found something, so the "
+                                 "angle cannot be marked missing. Ask the user how to continue.")
+    if not why:
+        raise state.RunError("--missing needs --why")
+    entry["missing"] = {"why": why, "ts": util.now_iso()}
+    return _record_roster(root, run, rnd)
 
 
 # --------------------------------------------------------------------------- simplify
