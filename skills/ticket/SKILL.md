@@ -117,6 +117,13 @@ If `.atw/atw.config.json` has `context.enabled: true`, invoke the
 (CLAUDE.md / AGENTS.md) and the code that the ticket touches. Load what the ticket needs, not
 everything.
 
+If the `shared-memory` MCP tools are available (deferred tools count; load them with
+ToolSearch), also follow the `shared-memory` skill's "Search first" step now: search the
+ticket's area (`limit: 20`), and search `kinds: ["issue"]` for the files and components you
+expect to change. Raise any `work` record from another person on the same area, and any `human`
+decision that the ticket would change, with the user now, before Step 4's `start`; for a `code`
+ticket you can instead raise them as an open question while planning.
+
 ## Step 4 - Start the run
 
 ```
@@ -201,6 +208,10 @@ genuine one-liner where a plan round-trip is theater (isolated scope only): say 
 ```
 
 The plan is copied and hashed. Editing it afterwards makes the plan gate stale.
+
+Once `plan` succeeds, if the `shared-memory` MCP tools are available, record a `work` record
+for this change (branch, Jira key if there is one, a one-line scope), as the `shared-memory`
+skill describes. Never cite the local ticket number.
 
 Before you edit protected source or tests, the plan gate must pass (Claude Code asks you to
 confirm such edits until then).
@@ -368,6 +379,14 @@ Note the result for close.
 ---
 
 ## Close
+
+If the `shared-memory` MCP tools are available, first record what this ticket confirmed, as the
+`shared-memory` skill's "Record what you confirm" section describes: decisions the user made
+(with `decided_by`), agent choices nobody approved, deferred work, pitfalls, and the new status
+of the `work` record, if one was recorded. Cite Jira keys, pushed commits, PR numbers or a
+`conversation` source, never the local ticket number or a local notes path. Investigation
+findings count too: record the confirmed conclusion, never prod data, ids, counts tied to people
+or query results. A failed `record_fact` does not block close; name it in the closing message.
 
 ```
 {{atw}} close --note "<one line>" [--context updated|no-op --why "<reason>"]
