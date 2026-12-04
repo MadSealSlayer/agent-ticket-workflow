@@ -7,8 +7,12 @@ Tickets in this repository go through the agent ticket workflow. Start every tic
 - Codex: `${{skill.ticket}}`
 - other agents: read `{{skill_dir}}/{{skill.ticket}}/SKILL.md`
 
-The user starts a ticket. In Claude Code only the user can invoke the skill. If you are asked to
-work on a ticket without it, ask the user to run `/{{skill.ticket}} <TICKET>`.
+On Claude Code the Skill tool refuses `{{skill.ticket}}` (only a typed `/{{skill.ticket}}` invokes
+it). When the user asks you to work on a ticket, to run one through the workflow or to start the
+flow, do not ask them to type `/{{skill.ticket}}`: read `{{skill_dir}}/{{skill.ticket}}/SKILL.md` and
+follow it yourself, with the ticket id as its argument. With Jira enabled, a Jira key or link
+given with a request to fix, plan or work it through the workflow is a request to import it:
+follow the `{{skill.jira}}` skill's Import, then start the flow.
 
 The skill classifies the ticket, plans it with the user, proves red, runs fresh gates, gets a
 clean-room review and closes with evidence. The state engine is `{{atw}}`.
