@@ -76,7 +76,7 @@ def _dir(root: Path, run: dict, sub: str) -> Path:
 
 def _ticket_text(root: Path, run: dict) -> str:
     try:
-        return (root / run["ticket_path"]).read_text(encoding="utf-8", errors="replace").strip()
+        return (util.home_root(root) / run["ticket_path"]).read_text(encoding="utf-8", errors="replace").strip()
     except Exception:
         return f"(ticket file {run.get('ticket_path')} could not be read)"
 

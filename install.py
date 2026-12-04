@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import shutil
 import sys
 from datetime import datetime
@@ -53,6 +54,20 @@ def ask(question: str, assume_yes: bool) -> bool:
         return False
 
 
+def _home_of(target: Path) -> Path:
+    """The main checkout of the repository that `target` belongs to."""
+    try:
+        out = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=str(target), capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60)
+    except Exception:
+        return target
+    first = next((line[len("worktree "):] for line in out.stdout.splitlines() if line.startswith("worktree ")), "")
+    block = out.stdout.split("\n\n", 1)[0].splitlines()
+    if out.returncode != 0 or not first or "bare" in block or not Path(first).is_dir():
+        return target
+    return Path(first).resolve()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="the project to install into")
@@ -79,6 +94,11 @@ def main(argv=None) -> int:
     if not hosts or bad:
         print(f"error: unknown host(s) {bad}; use claude, codex, other")
         return 1
+    home = _home_of(target)
+    if home != target:
+        print(f"note: {target} is a linked worktree; installing into the ATW home (the main checkout) "
+              f"{home}. Every worktree of the repository uses that one install.")
+        target = home
     if not (target / ".git").exists():
         print(f"warning: {target} is not a git repository root. The workflow needs git; "
               "you can still stage now and init git before setup.")

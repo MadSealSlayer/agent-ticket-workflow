@@ -146,6 +146,8 @@ def _merge(base: dict, override: dict) -> dict:
 
 
 def config_path(root: Path) -> Path:
+    """The config of the ATW home: one file for every worktree of the repository."""
+    root = util.home_root(root)
     return root / CONFIG_PATH
 
 

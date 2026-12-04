@@ -50,9 +50,21 @@ def out(msg: str = "") -> None:
 
 # --------------------------------------------------------------------------- helpers
 
-def _select(root: Path, args) -> dict:
-    return state.resolve(root, run_ref=getattr(args, "run", None), ticket=getattr(args, "ticket", None),
-                         env_ref=os.environ.get("ATW_RUN"))
+def _select(root: Path, args) -> tuple[dict, Path]:
+    """The run a command acts on, and the checkout its gates run in."""
+    run = state.resolve(root, run_ref=getattr(args, "run", None), ticket=getattr(args, "ticket", None),
+                        env_ref=os.environ.get("ATW_RUN"))
+    return run, state.code_root(run, root)
+
+
+def _given_path(root: Path, raw: str) -> Path:
+    """A path the agent passed: absolute, else relative to this checkout, else
+    to the ATW home (packets and reports live in home)."""
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    here = root / p
+    return here if here.exists() else util.home_root(root) / p
 
 
 def _ref(run: dict) -> str:
@@ -70,6 +82,7 @@ def _detect_host() -> str:
 
 
 def _find_ticket_file(root: Path, cfg: dict, ticket: str) -> list[Path]:
+    root = util.home_root(root)  # tickets live in the ATW home, shared by every worktree
     hits: list[Path] = []
     for pattern in cfg["tickets"]["globs"]:
         pat = pattern.replace("{id}", ticket)
@@ -117,7 +130,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
     if args.kind != "code" and args.scope:
         raise state.RunError("--scope applies to code runs only")
     if args.ticket_file:
-        tpath = root / args.ticket_file
+        tpath = _given_path(root, args.ticket_file)
         if not tpath.is_file():
             raise state.RunError(f"ticket file not found: {args.ticket_file}")
     else:
@@ -127,7 +140,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
                                  "Save the ticket as a markdown file there, or pass --ticket-file.")
         if len(hits) > 1:
             raise state.RunError("several ticket files match - pass --ticket-file: "
-                                 + ", ".join(util.rel(root, h) for h in hits))
+                                 + ", ".join(util.rel(util.home_root(root), h) for h in hits))
         tpath = hits[0]
     existing = state.open_runs(root, ticket=ticket)
     if existing and not args.force:
@@ -141,7 +154,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
     run_id = args.run_id or state.new_run_id(ticket)
     if args.run_id and not state.RUN_ID.fullmatch(args.run_id):
         raise state.RunError("--run-id must be 3-64 letters, digits, '.', '_' or '-'")
-    run = state.new_run(root, ticket=ticket, ticket_path=util.rel(root, tpath), kind=args.kind,
+    run = state.new_run(root, ticket=ticket, ticket_path=util.rel(util.home_root(root), tpath), kind=args.kind,
                         scope=args.scope, host=host, actor=args.actor or f"{host}-implementer", run_id=run_id)
     state.save(root, run)
     req = gates.required_gates(run, cfg)
@@ -166,7 +179,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_kind(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if args.new_kind not in cfg["kinds"]["enabled"]:
         raise state.RunError(f"kind '{args.new_kind}' is not enabled for this project")
     if args.new_kind == "code" and args.scope not in ("isolated", "coordinated"):
@@ -188,7 +201,7 @@ def cmd_kind(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_plan(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["kind"] != "code":
         raise state.RunError("the plan gate applies to code runs")
     files = _split_files(args.files)
@@ -202,7 +215,7 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
             raise state.RunError("--no-plan-mode needs --why \"<why a plan round-trip would be theater here>\"")
         evidence["plan_mode_skipped"] = args.why
     elif run.get("host") == "claude" and not args.plan_file:
-        stamp, record = state.planmode_approval(root, run["ticket"], run.get("branch") or util.current_branch(root))
+        stamp, record = state.planmode_approval(root, run["ticket"], state.run_worktree(run, root))
         if stamp is None or stamp < run["started_at_epoch"]:
             raise state.RunError("no plan approval (ExitPlanMode) was recorded after this run started. Call "
                                  "EnterPlanMode, design the change with the user, then ExitPlanMode, then re-run "
@@ -218,7 +231,7 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
         if not args.plan_file or not args.approval:
             raise state.RunError("this host needs --plan-file <path> and --approval \"<the user's approval, "
                                  "in their words>\". Planning without the user's explicit yes does not count.")
-        src = (root / args.plan_file) if not Path(args.plan_file).is_absolute() else Path(args.plan_file)
+        src = _given_path(root, args.plan_file)
         if not src.is_file():
             raise state.RunError(f"plan file not found: {args.plan_file}")
         copy = state.run_dir(root, run["ticket"], run["run_id"]) / "plan.md"
@@ -239,7 +252,7 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_red(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["kind"] != "code":
         raise state.RunError("red applies to code runs")
     if (run["gates"].get("plan") or {}).get("state") != "passed":
@@ -279,7 +292,7 @@ def cmd_red(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_gate(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     ok = True
     for name in args.names:
         if name in gates.LIVE:
@@ -297,7 +310,7 @@ def cmd_gate(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_decide(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     new = state.append_decision(run, args.item, args.verdict, args.why)
     state.save(root, run)
     out(f"{_ref(run)}: decision {'recorded' if new else 'updated'} ({args.verdict}): {args.item}")
@@ -305,7 +318,7 @@ def cmd_decide(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_review_packet(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     info = packets.review_packet(root, cfg, run)
     out(f"{_ref(run)}: review round {info['round']} packet written")
     out(f"  packet: {info['packet']}")
@@ -318,16 +331,16 @@ def cmd_review_packet(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_accept_review(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if bool(args.override) != bool(args.user_approved):
         raise state.RunError("--override and --user-approved go together")
-    res = packets.accept_review(root, cfg, run, root / args.report, args.override, args.user_approved)
+    res = packets.accept_review(root, cfg, run, _given_path(root, args.report), args.override, args.user_approved)
     out(f"{_ref(run)}: audit passed - {res['reason']}")
     return 0
 
 
 def cmd_verify_packet(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     info = packets.verify_packet(root, cfg, run)
     out(f"{_ref(run)}: verification round {info['round']} packet written")
     out(f"  packet:    {info['packet']}")
@@ -339,14 +352,14 @@ def cmd_verify_packet(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_accept_verify(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
-    res = packets.accept_verify(root, cfg, run, root / args.report, args.user_approved)
+    run, root = _select(root, args)
+    res = packets.accept_verify(root, cfg, run, _given_path(root, args.report), args.user_approved)
     out(f"{_ref(run)}: verify passed - {res['reason']}")
     return 0
 
 
 def cmd_simplify_packet(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     info = packets.simplify_packet(root, cfg, run)
     out(f"{_ref(run)}: simplify round {info['round']} packet: {info['packet']}")
     out(f"NEXT: a fresh agent writes {info['report']}; disposition every item; then: "
@@ -355,14 +368,14 @@ def cmd_simplify_packet(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_accept_simplify(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
-    g = packets.accept_simplify(root, run, root / args.report)
+    run, root = _select(root, args)
+    g = packets.accept_simplify(root, run, _given_path(root, args.report))
     out(f"{_ref(run)}: simplify passed - {g['reason']}")
     return 0
 
 
 def cmd_status(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     report = gates.evaluate_required(root, cfg, run)
     state.save(root, run)
     missing = gates.unmet(report)
@@ -385,7 +398,7 @@ def cmd_status(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_close(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["status"] != "open":
         raise state.RunError(f"{_ref(run)} is {run['status']}")
     # The final check never reuses a cached result: the fingerprint does not
@@ -416,7 +429,7 @@ def cmd_close(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_abort(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["status"] == "closed":
         raise state.RunError("a closed run cannot be aborted")
     run["status"] = "aborted"
@@ -433,7 +446,10 @@ def cmd_runs(root: Path, cfg: dict, args) -> int:
     if not runs:
         out("no runs" if args.all else "no open runs")
     for r in runs:
-        out(f"{_ref(r):40} {r['status']:8} {r['kind']:13} {r.get('host', ''):7} {r.get('branch', '')}")
+        where = util.posix(state.run_worktree(r, root))
+        gone = "  (worktree gone)" if r["status"] == "open" and state.worktree_gone(r, root) else ""
+        out(f"{_ref(r):40} {r['status']:8} {r['kind']:13} {r.get('host', ''):7} {r.get('branch') or '-'}  "
+            f"{where}{gone}")
     return 0
 
 
@@ -497,7 +513,7 @@ def cmd_doctor(root: Path, cfg: dict, args) -> int:
 
 def cmd_apply(root: Path, cfg: dict, args) -> int:
     from atwlib import install
-    return install.apply(root, Path(args.plan), dry_run=args.dry_run,
+    return install.apply(util.home_root(root), Path(args.plan), dry_run=args.dry_run,
                          payload=Path(args.payload) if args.payload else None)
 
 

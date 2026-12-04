@@ -111,6 +111,7 @@ def import_issue(root: Path, cfg: dict, issue_file: Path, notes: str = "") -> st
     if not matched_by_globs(rel_path, cfg["tickets"]["globs"], key):
         raise JiraImportError(f"{rel_path} is not matched by tickets.globs, so `atw start {key}` would not find it - "
                            "fix jira.import_dir or tickets.globs")
+    root = util.home_root(root)  # tickets live in the ATW home, shared by every worktree
     existing = find_imported(root, cfg, key)
     if existing is not None:
         raise JiraImportError(f"{key} is already imported as {util.rel(root, existing)}")

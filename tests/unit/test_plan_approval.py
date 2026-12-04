@@ -81,7 +81,7 @@ class PlanApproval(Project):
         self.propose()
         self.answer(answer="Decline")
         self.refused_plan()
-        record = json.loads(state.declined_path(self.root, "branch-main").read_text(encoding="utf-8"))
+        record = json.loads(state.declined_path(self.root, state.checkout_key(self.root)).read_text(encoding="utf-8"))
         self.assertEqual((record["route"], record["answer"]), ("ask-decline", "Decline"))
         # A later "Approve" without a new proposal does not approve the declined plan.
         self.answer(answer="Approve")
@@ -108,7 +108,7 @@ class PlanApproval(Project):
 
     def test_proposal_older_than_the_run(self):
         old = (datetime.now() - timedelta(hours=1)).isoformat(timespec="microseconds")
-        util.atomic_write_text(state.proposed_path(self.root, "branch-main"), old)
+        util.atomic_write_text(state.proposed_path(self.root, state.checkout_key(self.root)), old)
         self.answer(answer="Approve")
         self.refused_plan()
 
@@ -120,7 +120,7 @@ class PlanApproval(Project):
     def test_no_answer_records_nothing(self):
         self.propose()
         self.answer()
-        self.assertFalse(state.declined_path(self.root, "branch-main").exists())
+        self.assertFalse(state.declined_path(self.root, state.checkout_key(self.root)).exists())
         self.answer(answer="Approve")
         self.ok("plan", "--run", self.ref, "--files", "src/calc.py")
 

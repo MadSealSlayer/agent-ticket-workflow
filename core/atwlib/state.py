@@ -7,18 +7,24 @@ Layout under `.atw/runs/` (gitignored):
   <ticket>/<run-id>/plan.md            copy of the approved plan (non-Claude hosts)
   sessions/<session>.txt               Claude session -> ticket binding
   planmode/ticket-<ticket>.txt         plan approval stamp for a bound session
-  planmode/branch-<branch>.txt         plan approval stamp, branch fallback
+  planmode/checkout-<hash>.txt         plan approval stamp of an unbound session's checkout
   planmode/<key>.json                  how that approval came (route, answer, notes)
   planmode/proposed-<key>.txt          a plan was proposed (PreToolUse ExitPlanMode)
   planmode/declined-<key>.json         the last Decline or free-text answer to a proposal
   log.md                               one line per closed or aborted run
 
+The runs folder is in the ATW home (the main checkout, `util.home_root`), so
+every linked worktree of the repository shares it. Each run records the
+checkout it works in (`worktree`); its gates, diffs and tests run there
+(`code_root`). A run without that field is from before 0.4.0 and works in home.
+
 Several runs can be open at once (parallel sessions, one branch or many).
 A run is chosen explicitly (`--run TICKET/RUN_ID`, `--ticket`, $ATW_RUN), or
-by elimination when exactly one run is open on the current branch.
+by elimination when exactly one run is open in the current checkout.
 """
 from __future__ import annotations
 
+import os
 import re
 import uuid
 from pathlib import Path
@@ -37,7 +43,28 @@ class RunError(Exception):
 
 
 def runs_dir(root: Path) -> Path:
-    return root / RUNS_DIR
+    return util.home_root(root) / RUNS_DIR
+
+
+def run_worktree(run: dict, root: Path) -> Path:
+    """The checkout a run works in, as recorded (home for an older run)."""
+    wt = run.get("worktree")
+    return Path(wt) if wt else util.home_root(root)
+
+
+def code_root(run: dict, root: Path) -> Path:
+    """Where a run's gates, diffs and tests run. A run whose worktree is gone
+    falls back to the caller's checkout; `atw runs` and `atw doctor` say so."""
+    wt = run_worktree(run, root)
+    return wt.resolve() if wt.is_dir() else root
+
+
+def worktree_gone(run: dict, root: Path) -> bool:
+    return not run_worktree(run, root).is_dir()
+
+
+def in_checkout(run: dict, root: Path) -> bool:
+    return util.same_path(run_worktree(run, root), root)
 
 
 def run_dir(root: Path, ticket: str, run_id: str) -> Path:
@@ -72,6 +99,7 @@ def new_run(root: Path, *, ticket: str, ticket_path: str, kind: str, scope: str 
         "host": host,
         "actor": actor,
         "branch": util.current_branch(root),
+        "worktree": util.posix(root.resolve()),
         "baseline_ref": util.head_sha(root),
         # Files already untracked at start are never attributed to this run.
         "baseline_untracked": util.untracked_files(root),
@@ -113,11 +141,13 @@ def all_runs(root: Path) -> list[dict]:
     return sorted(out, key=lambda r: r.get("started_at_epoch", 0))
 
 
-def open_runs(root: Path, *, ticket: str | None = None, branch: str | None = None) -> list[dict]:
+def open_runs(root: Path, *, ticket: str | None = None, branch: str | None = None,
+              checkout: Path | None = None) -> list[dict]:
     return [r for r in all_runs(root)
             if r.get("status") == "open"
             and (ticket is None or r.get("ticket") == ticket)
-            and (branch is None or r.get("branch") == branch)]
+            and (branch is None or r.get("branch") == branch)
+            and (checkout is None or in_checkout(r, checkout))]
 
 
 def resolve(root: Path, *, run_ref: str | None = None, ticket: str | None = None,
@@ -140,13 +170,15 @@ def resolve(root: Path, *, run_ref: str | None = None, ticket: str | None = None
             raise RunError(f"no open run for ticket {ticket} - use `atw start {ticket} --kind <kind>`")
         raise RunError("ambiguous: several open runs for this ticket - pass --run with one of: "
                        + ", ".join(f"{r['ticket']}/{r['run_id']}" for r in runs))
-    branch = util.current_branch(root)
-    runs = open_runs(root, branch=branch)
+    runs = open_runs(root, checkout=root)
     if len(runs) == 1:
         return runs[0]
     if not runs:
-        raise RunError(f"no open run on branch '{branch}' - pass --run or --ticket, or `atw start` first")
-    raise RunError(f"ambiguous: {len(runs)} open runs on branch '{branch}' - pass --run with one of: "
+        others = open_runs(root)
+        hint = (" Open runs elsewhere: " + ", ".join(f"{r['ticket']}/{r['run_id']}" for r in others)) if others else ""
+        raise RunError(f"no open run in this checkout ({util.posix(root)}) - pass --run or --ticket, or "
+                       f"`atw start` first.{hint}")
+    raise RunError(f"ambiguous: {len(runs)} open runs in this checkout - pass --run with one of: "
                    + ", ".join(f"{r['ticket']}/{r['run_id']}" for r in runs))
 
 
@@ -212,8 +244,15 @@ def planmode_ticket_path(root: Path, ticket: str) -> Path:
     return runs_dir(root) / "planmode" / f"ticket-{util.slug(ticket)}.txt"
 
 
-def planmode_branch_path(root: Path, branch: str) -> Path:
-    return runs_dir(root) / "planmode" / f"branch-{util.slug(branch)}.txt"
+def checkout_key(root: Path) -> str:
+    """Plan-stamp key of an unbound session: its checkout, not its branch
+    (several worktrees can share a branch name, or have none)."""
+    digest = util.sha256_bytes(os.path.normcase(str(root.resolve())).encode("utf-8"))[:12]
+    return f"checkout-{digest}"
+
+
+def planmode_checkout_path(root: Path, checkout: Path) -> Path:
+    return runs_dir(root) / "planmode" / f"{checkout_key(checkout)}.txt"
 
 
 def planmode_key_path(root: Path, key: str) -> Path:
@@ -238,13 +277,13 @@ def planmode_key(root: Path, session_id: str | None) -> str | None:
 
     A bound session uses its own ticket's stamps only: its plan mode must
     never pass the plan gate of a run that it does not drive. An unbound
-    session uses the branch's stamps, and only when the branch has an open
-    run that no session drives (`run_for_hook`)."""
+    session uses its checkout's stamps, and only when the checkout has an
+    open run that no session drives (`run_for_hook`)."""
     ticket = session_ticket(root, session_id)
     if ticket:
         return f"ticket-{util.slug(ticket)}"
     if run_for_hook(root, session_id):
-        return f"branch-{util.slug(util.current_branch(root))}"
+        return checkout_key(root)
     return None
 
 
@@ -265,11 +304,11 @@ def write_approval(root: Path, key: str, route: str, **detail) -> None:
     util.atomic_write_text(path, stamp)
 
 
-def planmode_approval(root: Path, ticket: str, branch: str) -> tuple[float | None, dict]:
+def planmode_approval(root: Path, ticket: str, checkout: Path) -> tuple[float | None, dict]:
     """(epoch, route record) of the last plan approval for this ticket's
-    session, else for the branch. A stamp without a matching record is an
-    ExitPlanMode stamp from before routes were recorded."""
-    for p in (planmode_ticket_path(root, ticket), planmode_branch_path(root, branch)):
+    session, else for the run's checkout. A stamp without a matching record
+    is an ExitPlanMode stamp from before routes were recorded."""
+    for p in (planmode_ticket_path(root, ticket), planmode_checkout_path(root, checkout)):
         value = _stamp_epoch(p)
         if value is None:
             continue
@@ -284,9 +323,9 @@ def planmode_approval(root: Path, ticket: str, branch: str) -> tuple[float | Non
     return None, {}
 
 
-def planmode_epoch(root: Path, ticket: str, branch: str) -> float | None:
-    """Last real plan approval for this ticket's session, else for the branch."""
-    return planmode_approval(root, ticket, branch)[0]
+def planmode_epoch(root: Path, ticket: str, checkout: Path) -> float | None:
+    """Last real plan approval for this ticket's session, else for the checkout."""
+    return planmode_approval(root, ticket, checkout)[0]
 
 
 def pending_proposal(root: Path, key: str, run: dict) -> float | None:
@@ -337,10 +376,10 @@ def run_for_hook(root: Path, session_id: str | None) -> dict | None:
       ticket has no open run, the binding is stale: it is removed and the
       result is None. It never falls back to the branch, because that would
       gate this session with a run that another session drives.
-    - An unbound session gets the newest open run on the current branch whose
+    - An unbound session gets the newest open run of its own checkout whose
       ticket no session is bound to. Several sessions (for example T3 Code
-      threads) can share one checkout and branch; a ticket that another
-      session drives never gates this one.
+      threads) can share one checkout; a ticket that another session drives
+      never gates this one, and a run of another worktree never does.
     """
     try:
         bound = session_ticket(root, session_id)
@@ -351,7 +390,7 @@ def run_for_hook(root: Path, session_id: str | None) -> dict | None:
             clear_session(root, session_id)
             return None
         taken = bound_tickets(root)
-        runs = [r for r in open_runs(root, branch=util.current_branch(root)) if r.get("ticket") not in taken]
+        runs = [r for r in open_runs(root, checkout=root) if r.get("ticket") not in taken]
         return runs[-1] if runs else None
     except Exception:
         return None

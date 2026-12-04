@@ -376,21 +376,25 @@ class GitMode(InstallBase):
         self.assertFalse((self.root / ".claude/settings.local.json").exists())
         self.assertTrue((self.root / ".claude/settings.json").is_file())
 
-    def test_local_install_in_a_linked_worktree(self):
+    def test_install_from_a_linked_worktree_goes_to_the_home(self):
         main = self.root
-        git(main, "worktree", "add", "-q", "-b", "trial", str(self.tmp / "wt"))
-        self.root = self.tmp / "wt"
-        self.assertEqual(self.install().returncode, 0)
+        wt = self.tmp / "wt"
+        git(main, "worktree", "add", "-q", "-b", "trial", str(wt))
+        self.root = wt
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("ATW home", r.stdout)
+        self.assertTrue((main / ".atw/staging/VERSION").is_file())
+        self.assertFalse((wt / ".atw").exists())
+        self.root = main
         r = self.apply(self.plan(git_mode="local"))
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("linked worktree", r.stdout)
         shared = main / ".git/info/exclude"
         self.assertIn("/AGENTS.md", shared.read_text(encoding="utf-8"))
         self.assertEqual(self.git_status(), "")
-        self.assertEqual(git(main, "status", "--porcelain", "-uall").strip(), "")
+        self.assertEqual(git(wt, "status", "--porcelain", "-uall").strip(), "")
         doc = self.atw("doctor")
         self.assertEqual(doc.returncode, 0, doc.stdout)
-        self.assertIn("linked worktree", doc.stdout)
         manifest = json.loads((self.root / ".atw/install-manifest.json").read_text(encoding="utf-8"))
         self.assertFalse([k for k in manifest["merges"] if "\\" in k], manifest["merges"])
         # Moving to commit mode takes our block out of the shared file again.
