@@ -23,3 +23,5 @@ Settled on 2026-10-04 unless noted. To change one, open a pull request with a ne
 | [0017](0017-parsed-command-guard.md) | The guard parses commands and has named git rules (2026-11-24) |
 | [0018](0018-t3-plan-approval.md) | In T3 Code, the plan is approved through an AskUserQuestion (2026-11-24) |
 | [0019](0019-realistic-verification-gate.md) | Big code changes are run for real, next to the review (2026-11-27) |
+| [0020](0020-worktree-home-and-user-hooks.md) | One ATW home per repository, user-level hooks, copies in worktrees (2026-12-04) |
+| [0021](0021-parallel-mode.md) | Parallel mode: plan review by the other provider, angle review round (2026-12-04) |
