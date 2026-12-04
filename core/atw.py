@@ -172,6 +172,11 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
         else:
             out("NEXT: plan with your host's planning mode, save the plan to a file, get the user's explicit approval, "
                 "then: atw plan --files \"...\" --plan-file <path> --approval \"<the user's words>\"")
+        from atwlib import parallel
+        if parallel.is_on(root, cfg, run):
+            out("PARALLEL MODE is on: dispatch the read-only explorers before you write the plan, and run the plan "
+                "review (atw plan-review-packet --plan-file <plan>, or atw plan-review-skip --why \"...\") before you "
+                "show the plan for approval. See the ticket skill's parallel steps.")
     else:
         folder = (cfg.get("placement") or {}).get(run["kind"])
         named = " (put the ticket id in the file name)" if run["kind"] in ("investigation", "comms") else ""
