@@ -53,7 +53,7 @@ class InstallBase(unittest.TestCase):
         p.write_text(text, encoding="utf-8", newline="\n")
 
     def env(self):
-        e = {k: v for k, v in os.environ.items() if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE")}
+        e = {k: v for k, v in os.environ.items() if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE", "T3CODE_THREAD_ID")}
         e.update({"ATW_PROJECT_DIR": str(self.root), "ATW_HOST": "other", "PYTHONIOENCODING": "utf-8"})
         return e
 

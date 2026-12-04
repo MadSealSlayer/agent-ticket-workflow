@@ -24,8 +24,9 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
   `{{atw}} new-ticket --title "<title>" --body-file <path>`. It prints the new ticket id. The
   ticket file is never edited after that.
 - **Plan (code tickets).**
-  - Claude Code: use plan mode. A hook records the approval. In T3 Code, `ExitPlanMode` returns an
-    error: then ask `AskUserQuestion` (header `Plan`, options `Approve` / `Decline`).
+  - Claude Code: use plan mode. A hook records the approval. In T3 Code (`T3CODE_THREAD_ID` is
+    set) never use plan mode, because T3 cannot end it: write the plan to a file, show it, and ask
+    `AskUserQuestion` (header `Plan`, options `Approve` / `Decline`). That answer approves.
   - Other agents: plan with your host's planning mode and save the plan to
     `{{plan_dir}}/<TICKET>.md`. Ask the user for an explicit yes, then run
     `{{atw}} plan --files "..." --plan-file <path> --approval "<the user's words>"`.

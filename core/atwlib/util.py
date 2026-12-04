@@ -150,6 +150,11 @@ def project_root(start: Path | None = None) -> Path:
     return cwd.resolve()
 
 
+def in_t3() -> bool:
+    """True when the host is T3 Code, which captures ExitPlanMode."""
+    return bool(os.environ.get("T3CODE_THREAD_ID"))
+
+
 _HOMES: dict[str, Path] = {}
 
 

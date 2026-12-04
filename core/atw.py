@@ -165,9 +165,10 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
     if run["kind"] == "spike":
         out("NEXT: spikes use the experimental spike workflow (see its skill). No gates are armed.")
     elif run["kind"] == "code":
-        if host == "claude":
-            out("NEXT: call EnterPlanMode now. Ask the open questions there. After ExitPlanMode: atw plan --files \"...\" "
-                "(in T3 Code, ask Approve/Decline with AskUserQuestion, header `Plan`, first)")
+        if host == "claude" and util.in_t3():
+            out("NEXT: plan now - do not call EnterPlanMode in T3 Code (T3 cannot end plan mode). " + gates.T3_PLAN_STEPS)
+        elif host == "claude":
+            out("NEXT: call EnterPlanMode now. Ask the open questions there. After ExitPlanMode: atw plan --files \"...\"")
         else:
             out("NEXT: plan with your host's planning mode, save the plan to a file, get the user's explicit approval, "
                 "then: atw plan --files \"...\" --plan-file <path> --approval \"<the user's words>\"")
@@ -209,6 +210,9 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
         raise state.RunError('plan needs --files "a,b" - the files this ticket will touch')
     evidence: dict = {"files": files}
     if args.no_plan_mode:
+        if util.in_t3() and run.get("host") == "claude":
+            raise state.RunError("--no-plan-mode is not available in T3 Code, where no plan mode is used - ask the "
+                                 "Plan question instead: " + gates.T3_PLAN_STEPS)
         if run.get("scope") == "coordinated":
             raise state.RunError("a coordinated change always needs a real, approved plan")
         if not args.why:
@@ -216,11 +220,13 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
         evidence["plan_mode_skipped"] = args.why
     elif run.get("host") == "claude" and not args.plan_file:
         stamp, record = state.planmode_approval(root, run["ticket"], state.run_worktree(run, root))
+        how = (gates.T3_PLAN_STEPS if util.in_t3() else
+               "Call EnterPlanMode, design the change with the user, then ExitPlanMode, then re-run this.")
         if stamp is None or stamp < run["started_at_epoch"]:
-            raise state.RunError("no plan approval (ExitPlanMode) was recorded after this run started. Call "
-                                 "EnterPlanMode, design the change with the user, then ExitPlanMode, then re-run "
-                                 "this. In T3 Code, ExitPlanMode returns an error: then ask Approve/Decline with "
-                                 "AskUserQuestion (header `Plan`) and re-run this after an Approve.")
+            raise state.RunError(f"no plan approval was recorded after this run started. {how}")
+        if state.proposal_after_approval(root, run["ticket"], state.run_worktree(run, root)):
+            raise state.RunError("a new plan was proposed after the last approval, and it is not approved yet. "
+                                 f"{how}")
         evidence["planmode_at"] = stamp
         evidence["route"] = record.get("route", "exit-plan-mode")
         if record.get("answer"):
@@ -392,7 +398,7 @@ def cmd_status(root: Path, cfg: dict, args) -> int:
         out(f"  proof set: {', '.join(run['proof_ids'])}")
     _print_report(report)
     for name in missing:
-        out(f"  -> {name}: {gates.FIX_HINTS.get(name, '')}")
+        out(f"  -> {name}: {gates.fix_hint(name)}")
     out("ALL GATES MET - ready for atw close" if not missing else f"UNMET: {', '.join(missing)}")
     return 0 if not missing else 1
 

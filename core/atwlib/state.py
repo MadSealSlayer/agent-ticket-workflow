@@ -9,7 +9,9 @@ Layout under `.atw/runs/` (gitignored):
   planmode/ticket-<ticket>.txt         plan approval stamp for a bound session
   planmode/checkout-<hash>.txt         plan approval stamp of an unbound session's checkout
   planmode/<key>.json                  how that approval came (route, answer, notes)
-  planmode/proposed-<key>.txt          a plan was proposed (PreToolUse ExitPlanMode)
+  planmode/proposed-<key>.txt          a plan was proposed (PreToolUse ExitPlanMode, or the Plan
+                                       question in T3 Code)
+  planmode/proposer-<key>.json         who proposed it (session, tool_use_id, answered on arrival)
   planmode/declined-<key>.json         the last Decline or free-text answer to a proposal
   log.md                               one line per closed or aborted run
 
@@ -268,6 +270,31 @@ def proposed_path(root: Path, key: str) -> Path:
     return runs_dir(root) / "planmode" / f"proposed-{key}.txt"
 
 
+def proposer_path(root: Path, key: str) -> Path:
+    return runs_dir(root) / "planmode" / f"proposer-{key}.json"
+
+
+def write_proposal(root: Path, key: str, *, session_id: str | None, tool_use_id: str | None,
+                   answered: bool) -> None:
+    """Stamp "plan proposed" with who proposed it. Proposer first: no
+    proposal stamp exists without its proposer record."""
+    stamp = util.now_iso()
+    util.write_json(proposer_path(root, key), {"session_id": session_id, "tool_use_id": tool_use_id,
+                                                "answered": answered, "stamp": stamp})
+    util.atomic_write_text(proposed_path(root, key), stamp)
+
+
+def proposer_record(root: Path, key: str) -> dict:
+    """The proposer of the current proposal, or {} for one written before
+    0.4.0 (no record) or a record of an older proposal."""
+    record = util.read_json(proposer_path(root, key), default=None)
+    try:
+        current = proposed_path(root, key).read_text(encoding="utf-8").strip()
+    except OSError:
+        return {}
+    return record if isinstance(record, dict) and record.get("stamp") == current else {}
+
+
 def declined_path(root: Path, key: str) -> Path:
     return runs_dir(root) / "planmode" / f"declined-{key}.json"
 
@@ -321,6 +348,14 @@ def planmode_approval(root: Path, ticket: str, checkout: Path) -> tuple[float | 
             record = {"route": "exit-plan-mode"}
         return value, record
     return None, {}
+
+
+def proposal_after_approval(root: Path, ticket: str, checkout: Path) -> bool:
+    """A plan was proposed after the last approval: the approved plan was
+    replaced, and the new one waits for its own answer."""
+    approved = planmode_approval(root, ticket, checkout)[0]
+    proposed = [_stamp_epoch(proposed_path(root, k)) for k in (f"ticket-{util.slug(ticket)}", checkout_key(checkout))]
+    return approved is not None and any(p is not None and p > approved for p in proposed)
 
 
 def planmode_epoch(root: Path, ticket: str, checkout: Path) -> float | None:

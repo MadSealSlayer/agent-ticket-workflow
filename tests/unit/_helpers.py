@@ -81,7 +81,7 @@ class Project(unittest.TestCase):
         self.write(".atw/atw.config.json", json.dumps(cfg, indent=2))
 
     def atw(self, *args: str, stdin: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
-        e = {k: v for k, v in os.environ.items() if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE")}
+        e = {k: v for k, v in os.environ.items() if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE", "T3CODE_THREAD_ID")}
         e.update({"ATW_PROJECT_DIR": str(self.root), "ATW_HOST": "other", "PYTHONIOENCODING": "utf-8"})
         e.update(env or {})
         return subprocess.run([sys.executable, str(ATW), *args], cwd=self.root, env=e, input=stdin,

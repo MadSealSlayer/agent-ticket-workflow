@@ -158,24 +158,29 @@ Docs and tooling go straight to **Close** once their gates pass.
 
 ### 1. Plan and get approval
 
-**Claude Code:** your very next tool call after `start` is `EnterPlanMode` (the only exception
-is `AskUserQuestion` for a question that blocks planning itself). Explore, ask the open
-questions, design the change, then `ExitPlanMode` so the user approves it.
+**First check the host, once per session:** `echo "$T3CODE_THREAD_ID"` (Bash) or
+`$env:T3CODE_THREAD_ID` (PowerShell). Set means you are in T3 Code.
 
-**Inside T3 Code** `ExitPlanMode` returns an error ("The client captured your proposed
-plan..."). That is expected: a hook has recorded the proposal. If the result contains "client
-captured your proposed plan", or `T3CODE_THREAD_ID` is set and the result is anything but an
-approval, do not end the turn. Your next tool call is `AskUserQuestion` with exactly one
-question, written exactly like this:
+**Claude Code outside T3 Code:** your very next tool call after `start` is `EnterPlanMode` (the
+only exception is `AskUserQuestion` for a question that blocks planning itself). Explore, ask the
+open questions, design the change, then `ExitPlanMode` so the user approves it.
 
-- `header`: `Plan`
-- `question`: `Approve this plan?`
-- `options`: `Approve` (description "Start implementing this plan") and `Decline`
-  (description "Don't implement; tell me what to change"); `multiSelect`: false
+**Claude Code inside T3 Code: never call `EnterPlanMode` or `ExitPlanMode`.** T3 captures
+`ExitPlanMode` and cannot end plan mode, so the session would stay in plan mode: every later
+edit and every delegated child would then need the user's approval. Plan without plan mode:
 
-Only the answer `Approve` approves the plan. `Decline` or the user's own text means: revise the
-plan with that feedback, then `ExitPlanMode` again, then ask again. A hook turns `Approve` into
-the same approval that `ExitPlanMode` gives natively, so you do not need `--no-plan-mode` in T3.
+1. Explore and ask the open questions in the normal mode.
+2. Write the plan to `.atw/tmp/<TICKET>-plan.md` and show it to the user (`send_to_user`, or in
+   your message).
+3. Ask `AskUserQuestion` with exactly one question: `header` `Plan`, any question text, the
+   options `Approve` (description "Start implementing this plan") and `Decline` (description
+   "Don't implement; tell me what to change"), `multiSelect` false. Never fill in `answers`
+   yourself.
+
+That question is the proposal, and only the user's `Approve` to that same question approves the
+plan. `Decline` or the user's own text means: revise the plan, show it again, and ask a new
+`Plan` question. A new `Plan` question replaces the earlier plan, also an approved one.
+`ExitPlanMode` and `--no-plan-mode` have no effect in T3 Code.
 
 Then:
 
@@ -183,9 +188,9 @@ Then:
 {{atw}} plan --files "path/a,tests/test_a,path/b"
 ```
 
-`plan` refuses unless the plan was approved after `start` (a real `ExitPlanMode`, or `Approve`
-in T3 Code). A genuine one-liner where a
-plan round-trip is theater (isolated scope only): say so, then
+`plan` refuses unless the plan was approved after `start` and no newer plan was proposed since
+(a real `ExitPlanMode`, or `Approve` to the `Plan` question in T3 Code). Outside T3 Code, for a
+genuine one-liner where a plan round-trip is theater (isolated scope only): say so, then
 `{{atw}} plan --files "..." --no-plan-mode --why "<reason>"`. The skip is recorded.
 
 **Codex and other hosts:** use your host's planning mode. Save the plan to

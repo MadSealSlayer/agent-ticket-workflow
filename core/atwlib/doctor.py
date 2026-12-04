@@ -20,6 +20,7 @@ MANIFEST = ".atw/install-manifest.json"
 
 # (event, tool) pairs our hook entries must cover; None = no matcher (Stop).
 HOOK_COVERAGE = (("Stop", None), ("PreToolUse", "Bash"), ("PreToolUse", "Edit"), ("PreToolUse", "ExitPlanMode"),
+                 ("PreToolUse", "AskUserQuestion"),
                  ("PostToolUse", "ExitPlanMode"), ("PostToolUse", "AskUserQuestion"))
 
 

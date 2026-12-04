@@ -25,7 +25,7 @@ class Worktrees(Project):
               env: dict | None = None) -> subprocess.CompletedProcess:
         where = cwd or self.wt
         e = {k: v for k, v in os.environ.items()
-             if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE", "ATW_PROJECT_DIR")}
+             if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE", "T3CODE_THREAD_ID", "ATW_PROJECT_DIR")}
         e.update({"ATW_HOST": "other", "PYTHONIOENCODING": "utf-8", **(env or {})})
         return subprocess.run([sys.executable, str(ATW), *args], cwd=where, env=e, input=stdin,
                               capture_output=True, text=True, encoding="utf-8")

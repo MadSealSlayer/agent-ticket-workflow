@@ -51,7 +51,7 @@ class PlanApproval(Project):
         return state.load(self.root, ticket, run_id)["gates"]["plan"]["evidence"]
 
     def refused_plan(self) -> None:
-        self.refused("plan", "--run", self.ref, "--files", "src/calc.py", contains="AskUserQuestion")
+        self.refused("plan", "--run", self.ref, "--files", "src/calc.py", contains="approv")
 
     # --- the two routes
 
@@ -181,6 +181,89 @@ class PlanApproval(Project):
         self.refused_plan()
 
 
+T3 = {"T3CODE_THREAD_ID": "thread-1"}
+
+
+class T3PlanApproval(Project):
+    """In T3 Code the agent never enters plan mode (T3 cannot end it). The
+    AskUserQuestion with header "Plan" is the proposal (PreToolUse) and its
+    "Approve" answer the approval (PostToolUse), bound to that one question."""
+
+    def setUp(self):
+        super().setUp()
+        self.ref = self.run_ref(self.ok("start", "T-1", "--kind", "code", "--scope", "isolated", "--host", "claude",
+                                        env=T3))
+
+    def hook(self, name: str, session: str = "s1", **kw) -> str:
+        return self.ok("hook", name, env=T3,
+                       stdin=json.dumps({"session_id": session, "cwd": str(self.root), **kw}))
+
+    def ask_pre(self, tool_use_id: str = "tu-1", **kw) -> None:
+        self.assertEqual(self.hook("planproposed", tool_use_id=tool_use_id, **ask(**kw)), "")
+
+    def ask_post(self, tool_use_id: str = "tu-1", **kw) -> None:
+        self.assertEqual(self.hook("planmode", tool_use_id=tool_use_id, **ask(**kw)), "")
+
+    def plan_ok(self) -> None:
+        self.ok("plan", "--run", self.ref, "--files", "src/calc.py", env=T3)
+
+    def plan_refused(self) -> str:
+        return self.refused("plan", "--run", self.ref, "--files", "src/calc.py", env=T3)
+
+    def test_start_says_not_to_enter_plan_mode(self):
+        out = self.ok("start", "T-1", "--kind", "code", "--scope", "isolated", "--host", "claude", "--force", env=T3)
+        self.assertIn("do not call EnterPlanMode", out)
+
+    def test_plan_question_proposes_and_its_approve_approves(self):
+        self.ask_pre()
+        self.plan_refused()
+        self.ask_post(answer="Approve")
+        self.plan_ok()
+
+    def test_exit_plan_mode_has_no_authority_in_t3(self):
+        self.hook("planproposed", tool_name="ExitPlanMode", tool_input={"plan": "x"})
+        self.hook("planmode", tool_name="ExitPlanMode", tool_response={"plan": "x"})
+        self.assertFalse(state.planmode_key_path(self.root, state.checkout_key(self.root)).exists())
+        self.plan_refused()
+
+    def test_exit_plan_mode_does_not_void_an_approved_plan(self):
+        self.ask_pre()
+        self.ask_post(answer="Approve")
+        self.hook("planproposed", tool_name="ExitPlanMode", tool_input={"plan": "x"})
+        self.plan_ok()
+
+    def test_answer_to_another_question_does_not_approve(self):
+        self.ask_pre(tool_use_id="tu-1")
+        self.ask_post(tool_use_id="tu-0", answer="Approve")
+        self.plan_refused()
+
+    def test_question_that_arrives_answered_approves_nothing(self):
+        self.ask_pre(answer="Approve")
+        self.ask_post(answer="Approve")
+        self.plan_refused()
+
+    def test_prefilled_question_voids_an_earlier_approval(self):
+        self.ask_pre(tool_use_id="tu-1")
+        self.ask_post(tool_use_id="tu-1", answer="Approve")
+        self.ask_pre(tool_use_id="tu-2", answer="Approve")
+        self.plan_refused()
+
+    def test_conflicting_answers_approve_nothing(self):
+        self.ask_pre()
+        self.ask_post(answer="Approve", response={"answers": {QUESTION: "Decline"}})
+        self.plan_refused()
+
+    def test_any_question_text_with_the_plan_header_counts(self):
+        self.ask_pre(question="Ship plan v2?")
+        self.ask_post(question="Ship plan v2?", answer="Approve")
+        self.plan_ok()
+
+    def test_no_plan_mode_skip_is_refused_in_t3(self):
+        out = self.refused("plan", "--run", self.ref, "--files", "src/calc.py", "--no-plan-mode", "--why", "tiny",
+                           env=T3)
+        self.assertIn("T3 Code", out)
+
+
 class NoRun(Project):
 
     def test_planproposed_without_a_run_is_silent(self):
@@ -207,14 +290,15 @@ class HookRegistration(unittest.TestCase):
     def test_fragment_registers_the_plan_hooks(self):
         hooks_ = self.FRAGMENT["hooks"]
         pre = [(e["matcher"], e["hooks"][0]["args"][-1]) for e in hooks_["PreToolUse"]]
-        self.assertIn(("ExitPlanMode", "planproposed"), pre)
+        self.assertIn(("ExitPlanMode|AskUserQuestion", "planproposed"), pre)
         post = [(e["matcher"], e["hooks"][0]["args"][-1]) for e in hooks_["PostToolUse"]]
         self.assertEqual(post, [("ExitPlanMode|AskUserQuestion", "planmode")])
         self.assertEqual(doctor.missing_hook_coverage(self.FRAGMENT), [])
 
     def test_upgrade_replaces_old_entries(self):
         old = self.old_settings()
-        self.assertEqual(doctor.missing_hook_coverage(old), ["PreToolUse:ExitPlanMode", "PostToolUse:AskUserQuestion"])
+        self.assertEqual(doctor.missing_hook_coverage(old), ["PreToolUse:ExitPlanMode", "PreToolUse:AskUserQuestion",
+                                                              "PostToolUse:AskUserQuestion"])
         merged, _ = install.merge_settings(old, self.FRAGMENT)
         self.assertEqual(doctor.missing_hook_coverage(merged), [])
         pre = merged["hooks"]["PreToolUse"]

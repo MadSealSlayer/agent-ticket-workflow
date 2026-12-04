@@ -477,9 +477,22 @@ def record_progress(run: dict) -> None:
     run["last_unmet_signature"] = None
 
 
+T3_PLAN_STEPS = ("Write the plan to a file under .atw/tmp/, show it to the user (send_to_user), then ask "
+                 "AskUserQuestion with header `Plan` and the options Approve / Decline. That question is the "
+                 "proposal; only its Approve approves. Then: atw plan --files \"a,b\"")
+
+
+def fix_hint(name: str) -> str:
+    """The next step for an unmet gate; in T3 Code the plan route has no plan mode."""
+    if name in ("plan", "plan-proposed") and util.in_t3():
+        return ("the Plan question was asked but not answered with Approve yet - " if name == "plan-proposed"
+                else "do not call EnterPlanMode in T3 Code. ") + T3_PLAN_STEPS
+    return FIX_HINTS.get(name, "")
+
+
 FIX_HINTS = {
-    "plan": "call EnterPlanMode, then ExitPlanMode (Claude; in T3 Code then ask Approve/Decline with "
-            "AskUserQuestion, header `Plan`), or write the plan and get approval, then: atw plan --files \"a,b\" ...",
+    "plan": "call EnterPlanMode, then ExitPlanMode (Claude), or write the plan and get approval, "
+            "then: atw plan --files \"a,b\" ...",
     "plan-proposed": "the plan was proposed but not approved yet - ask the user Approve/Decline with "
                      "AskUserQuestion (header `Plan`), then: atw plan --files \"a,b\" ...",
     "red": "write proof tests (stub new code first), then: atw red --test \"<id>\" [--test ...]",

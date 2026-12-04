@@ -2,11 +2,13 @@
 `atw.py hook <stop|planmode|planproposed|guard>` with the hook payload on stdin.
 
 Plan approval has two routes to the same stamp (ADR 0018):
-  - native Claude Code: PostToolUse on a successful ExitPlanMode;
-  - T3 Code, where ExitPlanMode always returns an error and PostToolUse never
-    fires: PreToolUse on ExitPlanMode stamps "plan proposed", the skill asks
-    AskUserQuestion (header "Plan"), and PostToolUse on AskUserQuestion turns
-    an exact "Approve" answer into the approval stamp.
+  - native Claude Code: PreToolUse on ExitPlanMode stamps "plan proposed",
+    PostToolUse on a successful ExitPlanMode approves;
+  - T3 Code captures ExitPlanMode and cannot end plan mode, so the agent
+    never enters it there: PreToolUse on the AskUserQuestion with header
+    "Plan" is the proposal, and PostToolUse on that same question turns an
+    exact "Approve" answer into the approval stamp. ExitPlanMode has no
+    authority in T3 Code.
 
 Safety rules, every hook:
   - No open run -> silent allow. Ordinary sessions are never affected by the
@@ -79,7 +81,7 @@ def stop(raw: str) -> tuple[int, str]:
         key = state.planmode_key(root, payload.get("session_id")) if "plan" in missing else None
         proposed = bool(key) and state.pending_proposal(root, key, run) is not None
         for name in missing:
-            hint = gates.FIX_HINTS.get("plan-proposed" if name == "plan" and proposed else name, "")
+            hint = gates.fix_hint("plan-proposed" if name == "plan" and proposed else name)
             if name in gates.CACHED:
                 hint = f"{hint} --run {ref}"
             lines.append(f"  - {name}: {report[name]['reason']}" + (f"  ->  {hint}" if hint else ""))
@@ -97,12 +99,14 @@ PLAN_APPROVE = "Approve"
 def planmode(raw: str) -> tuple[int, str]:
     """PostToolUse on ExitPlanMode or AskUserQuestion: stamp the time the user
     really approved the plan, so `atw plan` can check it instead of trusting
-    a narrated plan."""
+    a narrated plan. In T3 Code only an answer to the Plan question counts."""
     try:
         payload = _payload(raw)
         tool = payload.get("tool_name")
         if tool not in ("ExitPlanMode", "AskUserQuestion"):
             return 0, ""
+        if tool == "ExitPlanMode" and util.in_t3():
+            return 0, ""  # T3 captures ExitPlanMode; it never ends plan mode, so it approves nothing
         root = _root(payload)
         if not state.open_runs(root):
             return 0, ""
@@ -119,60 +123,104 @@ def planmode(raw: str) -> tuple[int, str]:
         return 0, ""
 
 
-def _plan_question(payload: dict) -> tuple[str, str | None, str | None] | None:
-    """(question text, answer, notes) of the one question with header "Plan",
-    or None. Answers are keyed by question text, in tool_input (filled by the
-    host UI) or, failing that, in tool_response."""
-    tool_input = payload.get("tool_input")
+def _plan_questions(tool_input) -> list[str]:
+    """The texts of the questions with header "Plan". Any text counts: the
+    header marks the plan question."""
     if not isinstance(tool_input, dict) or not isinstance(tool_input.get("questions"), list):
-        return None
-    question = next((q.get("question") for q in tool_input["questions"]
-                     if isinstance(q, dict) and q.get("header") == PLAN_HEADER), None)
-    if not isinstance(question, str):
-        return None
-    response = payload.get("tool_response")
-    answer = notes = None
-    for source in (tool_input, response if isinstance(response, dict) else {}):
-        answers, annotations = source.get("answers"), source.get("annotations")
-        if answer is None and isinstance(answers, dict) and isinstance(answers.get(question), str):
-            answer = answers[question]
-        note = annotations.get(question) if isinstance(annotations, dict) else None
-        if notes is None and isinstance(note, dict) and isinstance(note.get("notes"), str):
-            notes = note["notes"]
-    return question, answer, notes
+        return []
+    return [q["question"] for q in tool_input["questions"]
+            if isinstance(q, dict) and isinstance(q.get("question"), str)
+            and str(q.get("header", "")).strip() == PLAN_HEADER]
+
+
+def _sources(payload: dict) -> list[dict]:
+    return [s for s in (payload.get("tool_input"), payload.get("tool_response")) if isinstance(s, dict)]
+
+
+def _answer(sources: list[dict], question: str) -> str | None:
+    """The answer to `question`, or None when no source has one or the
+    sources do not agree (the host UI fills tool_input, the tool result
+    tool_response)."""
+    found = set()
+    for source in sources:
+        table = source.get("answers")
+        value = table.get(question) if isinstance(table, dict) else None
+        if isinstance(value, str) and value.strip():
+            found.add(value.strip())
+    return found.pop() if len(found) == 1 else None
+
+
+def _notes(sources: list[dict], question: str) -> str | None:
+    for source in sources:
+        table = source.get("annotations")
+        note = table.get(question) if isinstance(table, dict) else None
+        if isinstance(note, dict) and isinstance(note.get("notes"), str) and note["notes"]:
+            return note["notes"]
+    return None
 
 
 def _plan_answer(root: Path, key: str, payload: dict) -> None:
     """An exact "Approve" to a pending proposal writes the same approval stamp
     as ExitPlanMode. "Decline" or free text consumes the proposal: the agent
-    revises the plan and proposes again."""
-    found = _plan_question(payload)
-    if not found or found[1] is None:
+    revises the plan and proposes again. When the proposal came from a Plan
+    question, only the answer to that same question counts, and never when
+    that question arrived with an answer already filled in."""
+    sources = _sources(payload)
+    found = next(((q, a) for q in _plan_questions(payload.get("tool_input"))
+                  if (a := _answer(sources, q)) is not None), None)
+    if not found:
         return
-    question, answer, notes = found
+    question, answer = found
     run = state.run_for_hook(root, payload.get("session_id"))
     if not run or state.pending_proposal(root, key, run) is None:
         return
+    proposer = state.proposer_record(root, key)
+    if proposer.get("answered"):
+        return  # the question that proposed this plan came with its answer: not the user's
+    if proposer.get("tool_use_id") and proposer["tool_use_id"] != payload.get("tool_use_id"):
+        return  # an answer to an earlier question, not to the one that proposed this plan
+    notes = _notes(sources, question)
     detail = {"question": question, "answer": answer, **({"notes": notes} if notes else {})}
-    if answer.strip() == PLAN_APPROVE:
+    if answer == PLAN_APPROVE:
         state.write_approval(root, key, "ask-approve", **detail)
     else:
         util.write_json(state.declined_path(root, key), {"route": "ask-decline", "ts": util.now_iso(), **detail})
 
 
 def planproposed(raw: str) -> tuple[int, str]:
-    """PreToolUse on ExitPlanMode: stamp "plan proposed". It fires in T3 Code
-    too, before T3 rejects the call. Never blocks."""
+    """PreToolUse on ExitPlanMode or AskUserQuestion: stamp "plan proposed".
+
+    - Outside T3 Code, ExitPlanMode proposes (its PostToolUse approves).
+    - In T3 Code the agent never enters plan mode, because T3 captures
+      ExitPlanMode and the session would stay in plan mode. There the
+      AskUserQuestion with header "Plan" is the proposal; ExitPlanMode
+      proposes nothing, so a stray call cannot void an approved plan.
+    A Plan question that arrives with an answer still proposes (it replaces
+    the earlier plan) but is marked answered, so nothing can approve it.
+    Never blocks."""
     try:
         payload = _payload(raw)
-        if payload.get("tool_name") != "ExitPlanMode":
+        tool = payload.get("tool_name")
+        t3 = util.in_t3()
+        if tool == "ExitPlanMode":
+            if t3:
+                return 0, ""
+            answered = False
+        elif tool == "AskUserQuestion" and t3:
+            questions = _plan_questions(payload.get("tool_input"))
+            if not questions:
+                return 0, ""
+            answered = any(_answer([payload["tool_input"]], q) is not None for q in questions)
+        else:
             return 0, ""
         root = _root(payload)
         if not state.open_runs(root):
             return 0, ""
         key = state.planmode_key(root, payload.get("session_id"))
         if key:
-            util.atomic_write_text(state.proposed_path(root, key), util.now_iso())
+            state.write_proposal(root, key, session_id=payload.get("session_id"),
+                                 tool_use_id=payload.get("tool_use_id") if tool == "AskUserQuestion" else None,
+                                 answered=answered)
         return 0, ""
     except Exception as e:
         print(f"atw planproposed hook: internal error, allowing: {e}", file=sys.stderr)
