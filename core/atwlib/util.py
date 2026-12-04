@@ -150,6 +150,11 @@ def project_root(start: Path | None = None) -> Path:
     return cwd.resolve()
 
 
+def user_home() -> Path:
+    """The user's home for ~/.atw and ~/.claude ($ATW_USER_HOME in tests)."""
+    return Path(os.environ.get("ATW_USER_HOME") or Path.home())
+
+
 def in_t3() -> bool:
     """True when the host is T3 Code, which captures ExitPlanMode."""
     return bool(os.environ.get("T3CODE_THREAD_ID"))

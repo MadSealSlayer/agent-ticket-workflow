@@ -138,6 +138,14 @@ class Worktrees(Project):
         self.assertEqual((ticket_id, rel_path), ("002", "tickets/002.md"))
         self.assertEqual((self.root / "tickets/001.md").read_text(encoding="utf-8"), "# 001\n")
 
+    def test_resume_binds_a_restarted_session_to_the_run(self):
+        ref = self.run_ref(self.wt_ok("start", "T-1", "--kind", "comms"))
+        payload = {"session_id": "sess-new", "cwd": str(self.wt), "tool_name": "Bash",
+                   "tool_input": {"command": f"python .atw/core/atw.py resume --run {ref}"}}
+        self.wt_ok("hook", "guard", stdin=json.dumps(payload))
+        self.assertEqual(state.session_ticket(self.root, "sess-new"), "T-1")
+        self.assertIn(ref, self.in_wt("resume", "--run", ref).stdout)
+
     def test_run_whose_worktree_is_gone_is_reported(self):
         self.wt_ok("start", "T-1", "--kind", "comms")
         git(self.root, "worktree", "remove", "--force", str(self.wt))

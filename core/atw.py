@@ -505,6 +505,45 @@ def cmd_hook(root: Path, cfg: dict, args) -> int:
     return code
 
 
+def cmd_worktree(root: Path, cfg: dict, args) -> int:
+    from atwlib import worktrees
+    home = util.home_root(root)
+    if args.action == "status":
+        found = worktrees.linked(home)
+        if not found:
+            out("no linked worktrees")
+        for wt in found:
+            r = worktrees.plan_sync(home, wt)
+            mark = "stale" if r["write"] or r["remove"] else "ok"
+            out(f"{mark:6} {util.posix(wt)}" + (f"  ({len(r['kept'])} kept)" if r["kept"] else ""))
+        return 0
+    targets = worktrees.linked(home) if args.all else [Path(args.path or ".").resolve()]
+    if not args.all and args.path is None and util.same_path(targets[0], home):
+        raise state.RunError("pass the worktree path (or --all); this is the main checkout")
+    code = 0
+    for wt in targets:
+        wt = util.project_root(wt) if wt.is_dir() else wt
+        try:
+            if args.action == "sync":
+                if not worktrees.is_local_install(home):
+                    out(f"{util.posix(wt)}: nothing to sync (the install is not in git_mode local)")
+                    continue
+                r = worktrees.sync(home, wt)
+                out(f"synced {util.posix(wt)}: {len(r['write'])} written, {len(r['remove'])} removed, "
+                    f"{len(r['kept'])} kept")
+                for line in worktrees.describe({**r, "write": [], "remove": []}):
+                    out(line)
+            else:
+                r = worktrees.remove(home, wt)
+                out(f"removed {util.posix(wt)}")
+                if r["notes"]:
+                    out(f"  kept {r['files']} note file(s) from .atw/tmp in {r['notes']}")
+        except worktrees.WorktreeError as e:
+            print(f"refused: {e}", file=sys.stderr)
+            code = 1
+    return code
+
+
 def cmd_detect(root: Path, cfg: dict, args) -> int:
     from atwlib import detect
     report = detect.detect(root, our_names=args.names.split(",") if args.names else None)
@@ -514,7 +553,7 @@ def cmd_detect(root: Path, cfg: dict, args) -> int:
 
 def cmd_doctor(root: Path, cfg: dict, args) -> int:
     from atwlib import doctor
-    return doctor.run(root, run_commands=args.run_commands)
+    return doctor.run(util.home_root(root), run_commands=args.run_commands)
 
 
 def cmd_apply(root: Path, cfg: dict, args) -> int:
@@ -593,6 +632,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("accept-simplify", cmd_accept_simplify, help="accept a simplify report")
     s.add_argument("--report", required=True)
 
+    s = add("resume", cmd_status, help="take a run over in this session (a restarted owner): binds the "
+                                       "session to its ticket, then shows its gates")
+    s.add_argument("--json", action="store_true")
     s = add("status", cmd_status, help="show gates for a run")
     s.add_argument("--json", action="store_true")
     s = add("close", cmd_close, help="re-check every gate and close")
@@ -615,7 +657,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true", help="print the id and path, write nothing")
 
     s = add("hook", cmd_hook, select=False, help="Claude Code hook entry (stdin payload)")
-    s.add_argument("name", choices=("stop", "planmode", "planproposed", "guard"))
+    s.add_argument("name", choices=("stop", "planmode", "planproposed", "guard", "sessionstart"))
+    s = add("worktree", cmd_worktree, select=False,
+            help="linked worktrees: sync the local copies, show their state, or remove one safely")
+    s.add_argument("action", choices=("sync", "status", "remove"))
+    s.add_argument("path", nargs="?", help="the worktree (default: the current checkout)")
+    s.add_argument("--all", action="store_true", help="every linked worktree (sync)")
     s = add("detect", cmd_detect, select=False, help="read-only brownfield discovery")
     s.add_argument("--json", action="store_true")
     s.add_argument("--names", help="comma-separated skill names to check for clashes")

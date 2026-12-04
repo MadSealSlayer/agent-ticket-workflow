@@ -34,7 +34,7 @@ from . import guard as guard_rules
 # Subcommands that change a run. `status` and `runs` are left out on purpose:
 # a read-only look at another ticket must not move this session to it.
 _MUTATING = {"plan", "red", "gate", "decide", "review-packet", "accept-review", "simplify-packet",
-             "accept-simplify", "close", "abort", "kind"}
+             "accept-simplify", "close", "abort", "kind", "resume"}
 _TICKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _PYTHONS = re.compile(r"(python[0-9.]*w?|py)")
 _RUNNERS = {"uv", "poetry", "pipenv", "pdm", "hatch", "rye"}
@@ -368,4 +368,34 @@ def guard(raw: str) -> tuple[int, str]:
         return 0, ""
 
 
-HANDLERS = {"stop": stop, "planmode": planmode, "planproposed": planproposed, "guard": guard}
+def sessionstart(raw: str) -> tuple[int, str]:
+    """SessionStart (user-level hooks): in a linked worktree of a local
+    install, copy missing or outdated workflow files in. Skills and
+    instruction files load at session start, so a repair names the home's
+    instructions for this session and asks for a restart."""
+    try:
+        from . import worktrees
+        payload = _payload(raw)
+        root = _root(payload)
+        home = util.home_root(root)
+        if util.same_path(home, root) or not worktrees.is_local_install(home):
+            return 0, ""
+        result = worktrees.sync(home, root)
+        if not (result["write"] or result["remove"]):
+            return 0, ""
+        instructions = (worktrees.manifest(home).get("targets") or {}).get("instructions") or "AGENTS.md"
+        context = (f"The agent ticket workflow files were missing or outdated in this worktree and were just copied "
+                   f"in ({len(result['write'])} file(s)). Skills and CLAUDE.local.md load only at session start: "
+                   f"for this session read {util.posix(home / instructions)} and follow it as this checkout's "
+                   f"workflow instructions; restart the session to load the skills. Its paths are relative to "
+                   f"this worktree; `python .atw/core/atw.py` here runs the main checkout's ATW.")
+        return 0, json.dumps({"systemMessage": "ATW: workflow files synced into this worktree - restart the "
+                                               "session to load the ticket skills.",
+                              "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}})
+    except Exception as e:
+        print(f"atw sessionstart hook: internal error, allowing: {e}", file=sys.stderr)
+        return 0, ""
+
+
+HANDLERS = {"stop": stop, "planmode": planmode, "planproposed": planproposed, "guard": guard,
+            "sessionstart": sessionstart}
