@@ -145,6 +145,14 @@ if it uses another runner; `[]` turns it off.
 
 **D3. STE writing check (advisory).** → install the `ste-writing` skill or not; `ste.enabled`.
 
+**D3b. Parallel mode.** → `parallel.default` (`on` or `off`), plan `skills.plan-review`. When
+on, a code plan gets a review by the other provider before approval, review round 1 runs from
+several angles (`parallel.angles`), and read-only work fans out (at most `parallel.max_children`
+children). The other provider is named per host in `parallel.reviewers`; confirm the ids
+against the host (T3 Code `orchestrator_capabilities`). Recommend `on`, with the `plan-review`
+skill installed; with it off, the skill is optional. Outside T3 Code there is no other provider,
+so each code plan records a skip.
+
 **D4. Investigation tools** (only if investigation is enabled). → `investigation.tools`,
 `investigation.notes`. Confirm the helpers you found and where credentials come from.
 
