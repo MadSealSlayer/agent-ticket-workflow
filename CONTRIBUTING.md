@@ -51,7 +51,11 @@ python -m unittest discover -s tests/unit -t tests/unit
 
 1. Bump `VERSION` (semantic versioning). Change the minor version for new gates, kinds or config
    keys, and the major version for a config change that is not backward compatible.
-2. Commit, tag `v<VERSION>` and push the tag.
-3. Optional: build the offline zip (`python tools/make_dist.py`) and attach it to a GitHub
+2. Update `README.md` in the same pull request. Add a `### <VERSION>` entry under
+   `## What's new`, and update every other part of the README that the release changes (the
+   flow graph, *What you get*, the commands). `tools/check_repo.py` fails CI when the entry is
+   missing.
+3. Commit, tag `v<VERSION>` and push the tag.
+4. Optional: build the offline zip (`python tools/make_dist.py`) and attach it to a GitHub
    release, with `gh release create v<VERSION> dist/*.zip dist/SHA256SUMS`.
-4. Projects upgrade by running `install.py` from the new package and then the setup skill.
+5. Projects upgrade by running `install.py` from the new package and then the setup skill.

@@ -5,10 +5,36 @@ frontend, any stack) and use it from Claude Code, Codex or another agent.
 
 Every ticket follows the same shape:
 
+```mermaid
+flowchart TD
+    start(["/ticket T-123 · /ticket new"]) --> kind["classify kind<br/>confirm when unclear"]
+    kind --> ctx["load project context"]
+    ctx --> route{"code?"}
+
+    route -- "code" --> plan["plan"]
+    plan --> preview["plan review by the other provider<br/><i>parallel mode</i>"]
+    preview --> approve{"user approves?"}
+    approve -- "no" --> plan
+    approve -- "yes" --> red["prove RED on behavior<br/>proof tests fail before the change"]
+    red --> impl["implement<br/>one writer"]
+    impl --> gates["fresh gates<br/>tests · lint · deps"]
+    gates --> review["clean-room review<br/>round 1 from several angles"]
+    gates --> verify["realistic check<br/><i>big changes only</i>"]
+    review -- "open Critical or Warning" --> impl
+    verify -- "failed" --> impl
+    review -- "clean" --> close
+    verify -- "passed" --> close
+
+    route -- "investigation · docs · comms · tooling" --> deliv["deliverable at its required place"]
+    deliv --> light["nocode · placement · provenance"]
+    light --> present["present, hand the decision back"]
+    present --> close
+
+    close(["atw close<br/>re-checks every gate, closes with evidence"])
 ```
-classify kind -> load context -> plan + approval -> prove RED on behavior
-              -> fresh gates (tests, lint, deps) -> clean-room review -> close with evidence
-```
+
+The review and the realistic check run at the same time. Each gate is a script check, not the
+agent's opinion. `atw status` always names the next step.
 
 A ticket is not done because the agent says it is done. It is done when a script has checked the
 facts: the proof tests failed before the change and pass after, lint is clean on the changed
@@ -33,6 +59,15 @@ Read [docs/workflow.md](docs/workflow.md) for the reasoning behind it.
     (ExitPlanMode is captured there), and the review can run on another model (`audit.route`).
   - Codex and other agents: an `AGENTS.md` block. The agent runs `atw status` before it ends a
     turn.
+- **Parallel mode** (on by default, `atw parallel on|off`). Read-only work fans out to several
+  agents at once. A code plan gets a review by the other provider (Codex for Claude, Claude for
+  Codex) before you see it, and review round 1 runs from several angles at once (correctness,
+  intent, integration). Each Claude child gets a model by its task: light (Haiku) to get data,
+  standard (Sonnet) to explain code, critical (Opus) for a review or a critical area. This keeps
+  fan-out fast and cheap. `atw parallel tiers` prints the models.
+- **Worktrees.** One ATW home serves every git worktree of a repository. Parallel threads in
+  their own worktrees share the config and the runs. `atw worktree sync|status|remove` manages
+  them, and `remove` refuses while a run is open or work is not pushed.
 - **A realistic check for big changes** (`verify`). A fresh agent runs the change for real, with
   the project's own e2e, browser or integration check, in parallel with the review. Setup finds
   the check the project already has and keeps it.
@@ -94,7 +129,8 @@ $ticket T-123            Codex
 
 With `new`, the agent drafts a ticket from what you agreed in the conversation and shows it.
 After your yes, `atw new-ticket` writes it once, with the next free number, and the normal flow
-starts on it.
+starts on it. With Jira enabled, you can also ask the agent to work a Jira key. It imports the
+issue and starts the flow.
 
 The agent classifies the ticket and confirms the kind with you when it is unclear. Then it
 follows the gates. When it gets stuck, `atw status` names the next step:
@@ -102,6 +138,35 @@ follows the gates. When it gets stuck, `atw status` names the next step:
 ```bash
 python .atw/core/atw.py status
 ```
+
+Other commands you may need:
+
+| Command | What it does |
+|---|---|
+| `atw parallel status\|on\|off` | Show or set parallel mode, for all work or one run (`--run <ref>`) |
+| `atw parallel tiers` | Show the model of each child tier and the project's critical areas |
+| `atw worktree sync\|status\|remove` | Keep linked worktrees in step with the ATW home |
+| `atw doctor` | Check the install, hooks, config and worktrees |
+
+## What's new
+
+### 0.5.0
+
+- Model tiers in parallel mode. Each Claude child agent gets light, standard or critical, and its
+  model is set explicitly. Configure `parallel.tiers` and `parallel.critical_areas`.
+
+### 0.4.0
+
+- Parallel mode: plan review by the other provider, angle review round, read-only fan-out.
+- One ATW home across every git worktree, with user-level hooks.
+- In T3 Code, the plan is proposed and approved with a question, without native plan mode.
+- The agent can start the ticket flow itself and import a Jira key.
+
+### 0.3.1
+
+- The `verify` gate: a fresh agent runs big changes for real, in parallel with the review.
+
+Every release adds its entry here. CI fails when `VERSION` has no `### <VERSION>` entry.
 
 ## Building an offline zip
 
