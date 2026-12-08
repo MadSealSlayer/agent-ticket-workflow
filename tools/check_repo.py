@@ -8,6 +8,7 @@
 - every JSON file parses; presets have the required keys
 - the example config validates, and its tickets.new path is found by its globs
 - no hardcoded remote URLs (use <ORG>/<REPO> placeholders)
+- the README's What's new section has an entry for the current VERSION
 """
 from __future__ import annotations
 
@@ -37,6 +38,18 @@ def known_tokens() -> set[str]:
     plan = json.loads((ROOT / "templates/install-plan.example.json").read_text(encoding="utf-8"))
     toks = set(install.tokens(plan, config.DEFAULTS, "0").keys())
     return toks | {"skill_dir"}
+
+
+def readme_problems(text: str, version: str) -> list[str]:
+    """Each release adds a `### <VERSION>` entry with text under `## What's new`."""
+    m = re.search(r"^## What's new[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not m:
+        return ["README.md: no \"## What's new\" section"]
+    entry = re.search(rf"^### {re.escape(version)}[ \t]*\n(.*?)(?=^### |\Z)", m.group(1), re.M | re.S)
+    if not entry or not entry.group(1).strip():
+        return [f"README.md: VERSION is {version}, but \"## What's new\" has no \"### {version}\" entry "
+                f"with text. Describe the release there."]
+    return []
 
 
 def main() -> int:
@@ -81,6 +94,9 @@ def main() -> int:
         new_path = cfg["tickets"]["new"]["path"].format(id="001", n=1, lo=1, hi=100)
         if not jira.matched_by_globs(new_path, cfg["tickets"]["globs"], "001"):
             errors.append(f"{cfg_name}: tickets.new.path is not covered by tickets.globs")
+
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    errors += readme_problems((ROOT / "README.md").read_text(encoding="utf-8"), version)
 
     for p in files("*"):
         if p.is_file() and p.suffix in {".py", ".md", ".json", ".txt", ".yml", ".yaml", ""}:

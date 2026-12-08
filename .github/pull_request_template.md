@@ -22,6 +22,7 @@
 - [ ] `skills/ticket-setup/` has no `{{tokens}}`
 - [ ] No org names, owners or URLs added
 - [ ] `VERSION` bumped, if this is a release
+- [ ] `README.md` updated for the release (`### <VERSION>` under What's new, and every part it changes)
 
 ## Effect on installed projects
 
