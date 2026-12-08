@@ -50,9 +50,21 @@ def out(msg: str = "") -> None:
 
 # --------------------------------------------------------------------------- helpers
 
-def _select(root: Path, args) -> dict:
-    return state.resolve(root, run_ref=getattr(args, "run", None), ticket=getattr(args, "ticket", None),
-                         env_ref=os.environ.get("ATW_RUN"))
+def _select(root: Path, args) -> tuple[dict, Path]:
+    """The run a command acts on, and the checkout its gates run in."""
+    run = state.resolve(root, run_ref=getattr(args, "run", None), ticket=getattr(args, "ticket", None),
+                        env_ref=os.environ.get("ATW_RUN"))
+    return run, state.code_root(run, root)
+
+
+def _given_path(root: Path, raw: str) -> Path:
+    """A path the agent passed: absolute, else relative to this checkout, else
+    to the ATW home (packets and reports live in home)."""
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    here = root / p
+    return here if here.exists() else util.home_root(root) / p
 
 
 def _ref(run: dict) -> str:
@@ -70,6 +82,7 @@ def _detect_host() -> str:
 
 
 def _find_ticket_file(root: Path, cfg: dict, ticket: str) -> list[Path]:
+    root = util.home_root(root)  # tickets live in the ATW home, shared by every worktree
     hits: list[Path] = []
     for pattern in cfg["tickets"]["globs"]:
         pat = pattern.replace("{id}", ticket)
@@ -117,7 +130,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
     if args.kind != "code" and args.scope:
         raise state.RunError("--scope applies to code runs only")
     if args.ticket_file:
-        tpath = root / args.ticket_file
+        tpath = _given_path(root, args.ticket_file)
         if not tpath.is_file():
             raise state.RunError(f"ticket file not found: {args.ticket_file}")
     else:
@@ -127,7 +140,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
                                  "Save the ticket as a markdown file there, or pass --ticket-file.")
         if len(hits) > 1:
             raise state.RunError("several ticket files match - pass --ticket-file: "
-                                 + ", ".join(util.rel(root, h) for h in hits))
+                                 + ", ".join(util.rel(util.home_root(root), h) for h in hits))
         tpath = hits[0]
     existing = state.open_runs(root, ticket=ticket)
     if existing and not args.force:
@@ -141,7 +154,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
     run_id = args.run_id or state.new_run_id(ticket)
     if args.run_id and not state.RUN_ID.fullmatch(args.run_id):
         raise state.RunError("--run-id must be 3-64 letters, digits, '.', '_' or '-'")
-    run = state.new_run(root, ticket=ticket, ticket_path=util.rel(root, tpath), kind=args.kind,
+    run = state.new_run(root, ticket=ticket, ticket_path=util.rel(util.home_root(root), tpath), kind=args.kind,
                         scope=args.scope, host=host, actor=args.actor or f"{host}-implementer", run_id=run_id)
     state.save(root, run)
     req = gates.required_gates(run, cfg)
@@ -152,12 +165,18 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
     if run["kind"] == "spike":
         out("NEXT: spikes use the experimental spike workflow (see its skill). No gates are armed.")
     elif run["kind"] == "code":
-        if host == "claude":
-            out("NEXT: call EnterPlanMode now. Ask the open questions there. After ExitPlanMode: atw plan --files \"...\" "
-                "(in T3 Code, ask Approve/Decline with AskUserQuestion, header `Plan`, first)")
+        if host == "claude" and util.in_t3():
+            out("NEXT: plan now - do not call EnterPlanMode in T3 Code (T3 cannot end plan mode). " + gates.T3_PLAN_STEPS)
+        elif host == "claude":
+            out("NEXT: call EnterPlanMode now. Ask the open questions there. After ExitPlanMode: atw plan --files \"...\"")
         else:
             out("NEXT: plan with your host's planning mode, save the plan to a file, get the user's explicit approval, "
                 "then: atw plan --files \"...\" --plan-file <path> --approval \"<the user's words>\"")
+        from atwlib import parallel
+        if parallel.is_on(root, cfg, run):
+            out("PARALLEL MODE is on: dispatch the read-only explorers before you write the plan, and run the plan "
+                "review (atw plan-review-packet --plan-file <plan>, or atw plan-review-skip --why \"...\") before you "
+                "show the plan for approval. See the ticket skill's parallel steps.")
     else:
         folder = (cfg.get("placement") or {}).get(run["kind"])
         named = " (put the ticket id in the file name)" if run["kind"] in ("investigation", "comms") else ""
@@ -166,7 +185,7 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_kind(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if args.new_kind not in cfg["kinds"]["enabled"]:
         raise state.RunError(f"kind '{args.new_kind}' is not enabled for this project")
     if args.new_kind == "code" and args.scope not in ("isolated", "coordinated"):
@@ -188,26 +207,37 @@ def cmd_kind(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_plan(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["kind"] != "code":
         raise state.RunError("the plan gate applies to code runs")
     files = _split_files(args.files)
     if not files:
         raise state.RunError('plan needs --files "a,b" - the files this ticket will touch')
     evidence: dict = {"files": files}
+    from atwlib import parallel
+    if parallel.is_on(root, cfg, run):
+        done, why = packets.plan_review_done(root, run)
+        if not done:
+            raise state.RunError(f"parallel mode is on: the plan needs its plan review first - {why}")
+        evidence["plan_review"] = why
     if args.no_plan_mode:
+        if util.in_t3() and run.get("host") == "claude":
+            raise state.RunError("--no-plan-mode is not available in T3 Code, where no plan mode is used - ask the "
+                                 "Plan question instead: " + gates.T3_PLAN_STEPS)
         if run.get("scope") == "coordinated":
             raise state.RunError("a coordinated change always needs a real, approved plan")
         if not args.why:
             raise state.RunError("--no-plan-mode needs --why \"<why a plan round-trip would be theater here>\"")
         evidence["plan_mode_skipped"] = args.why
     elif run.get("host") == "claude" and not args.plan_file:
-        stamp, record = state.planmode_approval(root, run["ticket"], run.get("branch") or util.current_branch(root))
+        stamp, record = state.planmode_approval(root, run["ticket"], state.run_worktree(run, root))
+        how = (gates.T3_PLAN_STEPS if util.in_t3() else
+               "Call EnterPlanMode, design the change with the user, then ExitPlanMode, then re-run this.")
         if stamp is None or stamp < run["started_at_epoch"]:
-            raise state.RunError("no plan approval (ExitPlanMode) was recorded after this run started. Call "
-                                 "EnterPlanMode, design the change with the user, then ExitPlanMode, then re-run "
-                                 "this. In T3 Code, ExitPlanMode returns an error: then ask Approve/Decline with "
-                                 "AskUserQuestion (header `Plan`) and re-run this after an Approve.")
+            raise state.RunError(f"no plan approval was recorded after this run started. {how}")
+        if state.proposal_after_approval(root, run["ticket"], state.run_worktree(run, root)):
+            raise state.RunError("a new plan was proposed after the last approval, and it is not approved yet. "
+                                 f"{how}")
         evidence["planmode_at"] = stamp
         evidence["route"] = record.get("route", "exit-plan-mode")
         if record.get("answer"):
@@ -218,7 +248,7 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
         if not args.plan_file or not args.approval:
             raise state.RunError("this host needs --plan-file <path> and --approval \"<the user's approval, "
                                  "in their words>\". Planning without the user's explicit yes does not count.")
-        src = (root / args.plan_file) if not Path(args.plan_file).is_absolute() else Path(args.plan_file)
+        src = _given_path(root, args.plan_file)
         if not src.is_file():
             raise state.RunError(f"plan file not found: {args.plan_file}")
         copy = state.run_dir(root, run["ticket"], run["run_id"]) / "plan.md"
@@ -239,7 +269,7 @@ def cmd_plan(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_red(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["kind"] != "code":
         raise state.RunError("red applies to code runs")
     if (run["gates"].get("plan") or {}).get("state") != "passed":
@@ -279,7 +309,7 @@ def cmd_red(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_gate(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     ok = True
     for name in args.names:
         if name in gates.LIVE:
@@ -297,7 +327,7 @@ def cmd_gate(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_decide(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     new = state.append_decision(run, args.item, args.verdict, args.why)
     state.save(root, run)
     out(f"{_ref(run)}: decision {'recorded' if new else 'updated'} ({args.verdict}): {args.item}")
@@ -305,8 +335,21 @@ def cmd_decide(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_review_packet(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
-    info = packets.review_packet(root, cfg, run)
+    run, root = _select(root, args)
+    info = packets.review_packet(root, cfg, run, whole=args.whole)
+    if info.get("angles"):
+        out(f"{_ref(run)}: review round {info['round']} - parallel mode, {len(info['angles'])} angle packets on "
+            f"one patch ({info['patch']})")
+        for a in info["angles"]:
+            out(f"  {a['angle']} packet: {a['packet']}")
+            out(f"  {a['angle']} report: {a['report']}")
+        out("NEXT: start one FRESH reviewer per angle at the same time (the ticket skill names who), each with "
+            "only its packet path. Then accept each report: atw accept-review --report <path>. "
+            + ("If a reviewer fails, mark its angle: atw accept-review --missing <angle> --why \"...\" (needs "
+               "two accepted angles), or make one whole-diff packet: atw review-packet --whole"
+               if run.get("host") == "claude" else
+               "Every angle must be accepted; if one fails, make one whole-diff packet: atw review-packet --whole"))
+        return 0
     out(f"{_ref(run)}: review round {info['round']} packet written")
     out(f"  packet: {info['packet']}")
     out(f"  patch:  {info['patch']}")
@@ -318,16 +361,58 @@ def cmd_review_packet(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_accept_review(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if bool(args.override) != bool(args.user_approved):
         raise state.RunError("--override and --user-approved go together")
-    res = packets.accept_review(root, cfg, run, root / args.report, args.override, args.user_approved)
-    out(f"{_ref(run)}: audit passed - {res['reason']}")
+    if args.missing:
+        res = packets.accept_missing(root, cfg, run, args.missing, args.why)
+    elif args.report:
+        res = packets.accept_review(root, cfg, run, _given_path(root, args.report), args.override, args.user_approved)
+    else:
+        raise state.RunError("accept-review needs --report <path> (or --missing <angle> --why \"...\")")
+    state_now = ((run.get("gates") or {}).get("audit") or {}).get("state")
+    out(f"{_ref(run)}: {'audit passed' if state_now == 'passed' else 'accepted'} - {res['reason']}")
+    return 0
+
+
+def cmd_parallel(root: Path, cfg: dict, args) -> int:
+    from atwlib import parallel
+    run = None
+    if args.run or args.ticket:
+        run, root = _select(root, args)
+    if args.action != "status":
+        on = args.action == "on"
+        if run is not None:
+            parallel.set_run(root, run, on)
+        else:
+            parallel.set_global(root, on)
+    out("on" if parallel.is_on(root, cfg, run) else "off")
+    return 0
+
+
+def cmd_plan_review_packet(root: Path, cfg: dict, args) -> int:
+    run, root = _select(root, args)
+    info = packets.plan_review_packet(root, cfg, run, _given_path(root, args.plan_file))
+    reviewer = ((cfg.get("parallel") or {}).get("reviewers") or {}).get(run.get("host") or "", {})
+    out(f"{_ref(run)}: plan review {info['round']} packet: {info['packet']}")
+    out(f"  report: {info['report']}  (the reviewer writes this; its last line is VERDICT: CLEAN|FINDINGS)")
+    who = (f"{reviewer.get('provider')} {reviewer.get('model')} with options {json.dumps(reviewer.get('options') or {})}"
+           if reviewer else "an agent of the other provider")
+    out(f"NEXT: hand ONLY the packet path to {who} with no part of this conversation (plan-review skill, "
+        "Part 1). Then fix or decline each finding and show the plan with that table.")
+    return 0
+
+
+def cmd_plan_review_skip(root: Path, cfg: dict, args) -> int:
+    run, root = _select(root, args)
+    run["plan_review"] = {"skipped": args.why, "ts": util.now_iso()}
+    state.save(root, run)
+    out(f"{_ref(run)}: plan review not run - {args.why}. Say so at the top of the plan.")
     return 0
 
 
 def cmd_verify_packet(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     info = packets.verify_packet(root, cfg, run)
     out(f"{_ref(run)}: verification round {info['round']} packet written")
     out(f"  packet:    {info['packet']}")
@@ -339,14 +424,14 @@ def cmd_verify_packet(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_accept_verify(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
-    res = packets.accept_verify(root, cfg, run, root / args.report, args.user_approved)
+    run, root = _select(root, args)
+    res = packets.accept_verify(root, cfg, run, _given_path(root, args.report), args.user_approved)
     out(f"{_ref(run)}: verify passed - {res['reason']}")
     return 0
 
 
 def cmd_simplify_packet(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     info = packets.simplify_packet(root, cfg, run)
     out(f"{_ref(run)}: simplify round {info['round']} packet: {info['packet']}")
     out(f"NEXT: a fresh agent writes {info['report']}; disposition every item; then: "
@@ -355,14 +440,14 @@ def cmd_simplify_packet(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_accept_simplify(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
-    g = packets.accept_simplify(root, run, root / args.report)
+    run, root = _select(root, args)
+    g = packets.accept_simplify(root, run, _given_path(root, args.report))
     out(f"{_ref(run)}: simplify passed - {g['reason']}")
     return 0
 
 
 def cmd_status(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     report = gates.evaluate_required(root, cfg, run)
     state.save(root, run)
     missing = gates.unmet(report)
@@ -379,13 +464,13 @@ def cmd_status(root: Path, cfg: dict, args) -> int:
         out(f"  proof set: {', '.join(run['proof_ids'])}")
     _print_report(report)
     for name in missing:
-        out(f"  -> {name}: {gates.FIX_HINTS.get(name, '')}")
+        out(f"  -> {name}: {gates.fix_hint(name)}")
     out("ALL GATES MET - ready for atw close" if not missing else f"UNMET: {', '.join(missing)}")
     return 0 if not missing else 1
 
 
 def cmd_close(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["status"] != "open":
         raise state.RunError(f"{_ref(run)} is {run['status']}")
     # The final check never reuses a cached result: the fingerprint does not
@@ -416,7 +501,7 @@ def cmd_close(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_abort(root: Path, cfg: dict, args) -> int:
-    run = _select(root, args)
+    run, root = _select(root, args)
     if run["status"] == "closed":
         raise state.RunError("a closed run cannot be aborted")
     run["status"] = "aborted"
@@ -433,7 +518,10 @@ def cmd_runs(root: Path, cfg: dict, args) -> int:
     if not runs:
         out("no runs" if args.all else "no open runs")
     for r in runs:
-        out(f"{_ref(r):40} {r['status']:8} {r['kind']:13} {r.get('host', ''):7} {r.get('branch', '')}")
+        where = util.posix(state.run_worktree(r, root))
+        gone = "  (worktree gone)" if r["status"] == "open" and state.worktree_gone(r, root) else ""
+        out(f"{_ref(r):40} {r['status']:8} {r['kind']:13} {r.get('host', ''):7} {r.get('branch') or '-'}  "
+            f"{where}{gone}")
     return 0
 
 
@@ -483,6 +571,45 @@ def cmd_hook(root: Path, cfg: dict, args) -> int:
     return code
 
 
+def cmd_worktree(root: Path, cfg: dict, args) -> int:
+    from atwlib import worktrees
+    home = util.home_root(root)
+    if args.action == "status":
+        found = worktrees.linked(home)
+        if not found:
+            out("no linked worktrees")
+        for wt in found:
+            r = worktrees.plan_sync(home, wt)
+            mark = "stale" if r["write"] or r["remove"] else "ok"
+            out(f"{mark:6} {util.posix(wt)}" + (f"  ({len(r['kept'])} kept)" if r["kept"] else ""))
+        return 0
+    targets = worktrees.linked(home) if args.all else [Path(args.path or ".").resolve()]
+    if not args.all and args.path is None and util.same_path(targets[0], home):
+        raise state.RunError("pass the worktree path (or --all); this is the main checkout")
+    code = 0
+    for wt in targets:
+        wt = util.project_root(wt) if wt.is_dir() else wt
+        try:
+            if args.action == "sync":
+                if not worktrees.is_local_install(home):
+                    out(f"{util.posix(wt)}: nothing to sync (the install is not in git_mode local)")
+                    continue
+                r = worktrees.sync(home, wt)
+                out(f"synced {util.posix(wt)}: {len(r['write'])} written, {len(r['remove'])} removed, "
+                    f"{len(r['kept'])} kept")
+                for line in worktrees.describe({**r, "write": [], "remove": []}):
+                    out(line)
+            else:
+                r = worktrees.remove(home, wt)
+                out(f"removed {util.posix(wt)}")
+                if r["notes"]:
+                    out(f"  kept {r['files']} note file(s) from .atw/tmp in {r['notes']}")
+        except worktrees.WorktreeError as e:
+            print(f"refused: {e}", file=sys.stderr)
+            code = 1
+    return code
+
+
 def cmd_detect(root: Path, cfg: dict, args) -> int:
     from atwlib import detect
     report = detect.detect(root, our_names=args.names.split(",") if args.names else None)
@@ -492,12 +619,12 @@ def cmd_detect(root: Path, cfg: dict, args) -> int:
 
 def cmd_doctor(root: Path, cfg: dict, args) -> int:
     from atwlib import doctor
-    return doctor.run(root, run_commands=args.run_commands)
+    return doctor.run(util.home_root(root), run_commands=args.run_commands)
 
 
 def cmd_apply(root: Path, cfg: dict, args) -> int:
     from atwlib import install
-    return install.apply(root, Path(args.plan), dry_run=args.dry_run,
+    return install.apply(util.home_root(root), Path(args.plan), dry_run=args.dry_run,
                          payload=Path(args.payload) if args.payload else None)
 
 
@@ -558,11 +685,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--verdict", required=True, choices=state.DECIDE_VERDICTS)
     s.add_argument("--why", required=True)
 
-    add("review-packet", cmd_review_packet, help="write a clean-room review packet (code)")
+    s = add("review-packet", cmd_review_packet, help="write a clean-room review packet (code)")
+    s.add_argument("--whole", action="store_true",
+                   help="one whole-diff packet; replaces a pending angle round")
     s = add("accept-review", cmd_accept_review, help="accept a review report")
-    s.add_argument("--report", required=True)
+    s.add_argument("--report")
+    s.add_argument("--missing", help="an angle of the pending round that has no report (Claude route)")
+    s.add_argument("--why")
     s.add_argument("--override", help="open Warning items the user accepts")
     s.add_argument("--user-approved", help="the user's approval, in their words")
+    s = add("parallel", cmd_parallel, help="parallel mode: status, on or off (all work, or one run with --run)")
+    s.add_argument("action", choices=("status", "on", "off"))
+    s = add("plan-review-packet", cmd_plan_review_packet, help="write a plan review packet (parallel mode)")
+    s.add_argument("--plan-file", required=True)
+    s = add("plan-review-skip", cmd_plan_review_skip, help="record why the plan review did not run")
+    s.add_argument("--why", required=True)
     add("verify-packet", cmd_verify_packet, help="write a realistic-verification packet (big code runs)")
     s = add("accept-verify", cmd_accept_verify, help="accept a realistic-verification report")
     s.add_argument("--report", required=True)
@@ -571,6 +708,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("accept-simplify", cmd_accept_simplify, help="accept a simplify report")
     s.add_argument("--report", required=True)
 
+    s = add("resume", cmd_status, help="take a run over in this session (a restarted owner): binds the "
+                                       "session to its ticket, then shows its gates")
+    s.add_argument("--json", action="store_true")
     s = add("status", cmd_status, help="show gates for a run")
     s.add_argument("--json", action="store_true")
     s = add("close", cmd_close, help="re-check every gate and close")
@@ -593,7 +733,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true", help="print the id and path, write nothing")
 
     s = add("hook", cmd_hook, select=False, help="Claude Code hook entry (stdin payload)")
-    s.add_argument("name", choices=("stop", "planmode", "planproposed", "guard"))
+    s.add_argument("name", choices=("stop", "planmode", "planproposed", "guard", "sessionstart"))
+    s = add("worktree", cmd_worktree, select=False,
+            help="linked worktrees: sync the local copies, show their state, or remove one safely")
+    s.add_argument("action", choices=("sync", "status", "remove"))
+    s.add_argument("path", nargs="?", help="the worktree (default: the current checkout)")
+    s.add_argument("--all", action="store_true", help="every linked worktree (sync)")
     s = add("detect", cmd_detect, select=False, help="read-only brownfield discovery")
     s.add_argument("--json", action="store_true")
     s.add_argument("--names", help="comma-separated skill names to check for clashes")

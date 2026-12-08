@@ -1,0 +1,43 @@
+# 0021: Parallel mode
+
+## Status
+
+Accepted (0.4.0).
+
+## Context
+
+The backend harness added a parallel mode: read-only work fans out, a plan gets a review by the
+other model family before the user sees it, and the first audit round runs from three angles.
+The user reads mostly the top of a plan, and one reviewer misses what a second model family
+sees. ATW needed the same behavior for every project, on Claude Code and Codex, without a
+per-project merge script.
+
+## Decision
+
+- **Switch.** `parallel.default` in the config (`on` unless a project sets `off`).
+  `atw parallel on|off` sets a global marker in the home (`.atw/runs/parallel-mode.json`);
+  `--run <ref>` sets it for one run only. The mode is read at each dispatch point, never cached
+  in the conversation.
+- **Plan review.** While the mode is on, a code plan needs `atw plan-review-packet` (one review
+  plus one re-review at most) with a report whose last line is `VERDICT: CLEAN|FINDINGS`, or
+  `atw plan-review-skip --why` when no other provider is available. `atw plan` refuses without
+  one; in T3 Code the `Plan` question is denied too. The review is advisory: the author fixes
+  or declines each finding and shows the table to the user. The `plan-review` skill holds both
+  the author's and the reviewer's part.
+- **Angle round.** While the mode is on, review round 1 writes one packet per angle
+  (`parallel.angles`, default correctness, intent, integration) on one patch, recorded as a
+  roster. On the Claude host the gate passes with every angle accepted, or with two or more
+  accepted and each missing angle recorded (`accept-review --missing --why`), never for an
+  angle whose report has an open item. Other hosts need every angle. `review-packet --whole`
+  replaces a pending roster, and a retired roster's reports are refused. Rounds 2+ are normal
+  delta rounds. This replaces the backend's merge script: each angle report is accepted on its
+  own, so nothing is merged or reworded.
+- **Fan-out rules are instruction text.** Explorers, investigation hypotheses, the findings
+  cross-check and non-ticket rules live in the ticket skill and the AGENTS block. Gates act only
+  on an open run.
+
+## Consequences
+
+- With the mode on, a code run outside T3 Code (no other provider) records a plan-review skip
+  before `atw plan`.
+- Projects that want the 0.3 behavior set `parallel.default` to `off`.

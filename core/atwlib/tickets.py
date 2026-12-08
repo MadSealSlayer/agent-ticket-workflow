@@ -101,19 +101,28 @@ def create(root: Path, cfg: dict, title: str, body: str, dry_run: bool = False) 
     if not title:
         raise NewTicketError("--title must not be empty")
     check_body(body)
-    ticket_id, rel_path = plan_path(root, cfg)
-    if not jira.matched_by_globs(rel_path, cfg["tickets"]["globs"], ticket_id):
-        raise NewTicketError(f"{rel_path} is not matched by tickets.globs, so `atw start {ticket_id}` would not "
-                             "find it - fix tickets.new.path or tickets.globs")
-    path = root / rel_path
-    if dry_run:
-        if path.exists():
+    root = util.home_root(root)  # tickets live in the ATW home, shared by every worktree
+    # Sessions in several worktrees can create tickets at the same time. The
+    # number is taken by an exclusive create; a lost race takes the next one.
+    taken = None
+    for _ in range(20):
+        ticket_id, rel_path = plan_path(root, cfg)
+        if rel_path == taken:  # the count does not see that file: retrying would never move on
             raise NewTicketError(f"{rel_path} already exists - it is never overwritten")
+        if not jira.matched_by_globs(rel_path, cfg["tickets"]["globs"], ticket_id):
+            raise NewTicketError(f"{rel_path} is not matched by tickets.globs, so `atw start {ticket_id}` would "
+                                 "not find it - fix tickets.new.path or tickets.globs")
+        path = root / rel_path
+        if dry_run:
+            if path.exists():
+                raise NewTicketError(f"{rel_path} already exists - it is never overwritten")
+            return ticket_id, rel_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8", newline="\n") as f:
+                f.write(render(title, body))
+        except FileExistsError:
+            taken = rel_path
+            continue
         return ticket_id, rel_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with path.open("x", encoding="utf-8", newline="\n") as f:
-            f.write(render(title, body))
-    except FileExistsError:
-        raise NewTicketError(f"{rel_path} already exists - it is never overwritten")
-    return ticket_id, rel_path
+    raise NewTicketError("could not take a free ticket number after 20 tries - check tickets.new.path")

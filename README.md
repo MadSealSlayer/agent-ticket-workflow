@@ -22,7 +22,7 @@ Read [docs/workflow.md](docs/workflow.md) for the reasoning behind it.
 
 - **One state engine** (`.atw/core/atw.py`). Python 3.10+ standard library only, no dependencies.
   It holds every run, gate and review packet, for every host.
-- **Skills** for the workflow: `ticket`, `ticket-investigation`, `ticket-audit`, project-context
+- **Skills** for the workflow: `ticket`, `ticket-investigation`, `ticket-audit`, `plan-review`, project-context
   load and update, an advisory writing check, and optional Jira support (`jira`) through the
   Atlassian MCP connector.
 - **Host adapters.**

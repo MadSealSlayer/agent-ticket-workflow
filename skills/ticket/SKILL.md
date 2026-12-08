@@ -36,6 +36,39 @@ the conversation, start with **Step 0**. With no argument and no open run, offer
 - **Commits:** only when the user asks, local only, and only if the project's own rules allow
   it. Never push. Never rewrite history.
 
+## Parallel mode
+
+Parallel mode makes a run use more agents: read-only work runs in parallel, a code plan gets a
+review by the other provider, and review round 1 runs from several angles at once. It is on
+unless the config's `parallel.default` is `off` or the user turned it off. Read it with
+`{{atw}} parallel status` (add `--run <ref>` when more than one run is open) **at each dispatch
+point** marked *(parallel)* below. Do not trust a value from earlier in the conversation: the
+user can change it from another session, and a compacted conversation loses it. When the user
+asks to turn it off or on, run `{{atw}} parallel off|on --run <ref>` for this run, or without
+`--run` for all work, and say which you used.
+
+When it is on, the *(parallel)* steps are instructions: dispatch the agents they name without
+asking first. When it is off, skip every *(parallel)* step.
+
+Rules for every dispatch:
+
+- **Read-only children.** Children explore, review, verify or query. One writer implements.
+- **Cap.** At most `parallel.max_children` (default 4) children for one step.
+- **Brief.** Objective, inputs as paths (never pasted diff or plan text), boundaries (what it
+  must not touch or run), what to skip (style, out of scope), and the output path and format.
+  Tell a reviewer what the requirement is, not how you reasoned.
+- **Children never** run `{{atw}}`, ask the user a question, or start their own children.
+- **Effort.** Medium for every child (set it explicitly), high only for a child that must
+  produce exact figures or estimates. Never a lightweight model for a review.
+- **How.** In T3 Code, a child of the other provider (`parallel.reviewers` in the config names
+  it for your host), or one that needs a cancel, goes through `delegate_task` (`mode: "async"`,
+  `isolation: "shared"`). Same-provider children are native calls in one message (Claude
+  `Agent`; Codex `spawn_agent` with `fork_turns="none"`). Outside T3 Code only native calls
+  exist; a step that needs the other provider says what to do then.
+- **While children run,** do only work that cannot conflict with them. When none is left, say
+  in one line what you wait for and end the turn. Do not poll.
+- **A child that fails** is never a pass. Say so in one line and use the step's fallback.
+
 ## Step 0 - New ticket from the conversation (only for `new`)
 
 The user often has no ticket. You talked, and settled what to change. Now turn that into a
@@ -117,6 +150,13 @@ If `.atw/atw.config.json` has `context.enabled: true`, invoke the
 (CLAUDE.md / AGENTS.md) and the code that the ticket touches. Load what the ticket needs, not
 everything.
 
+If the `shared-memory` MCP tools are available (deferred tools count; load them with
+ToolSearch), also follow the `shared-memory` skill's "Search first" step now: search the
+ticket's area (`limit: 20`), and search `kinds: ["issue"]` for the files and components you
+expect to change. Raise any `work` record from another person on the same area, and any `human`
+decision that the ticket would change, with the user now, before Step 4's `start`; for a `code`
+ticket you can instead raise them as an open question while planning.
+
 ## Step 4 - Start the run
 
 ```
@@ -134,6 +174,12 @@ a question that is genuinely theirs.
 ## Non-code path (investigation, comms, docs, tooling)
 
 1. Do the work. For `investigation`, invoke the `{{skill.ticket-investigation}}` skill first.
+   *(parallel)* Run independent evidence queries at the same time. When the root cause is
+   unknown, dispatch 2 to 3 investigators in one message, one hypothesis each; each tries to
+   disprove its hypothesis and reports evidence. Before you present investigation findings in
+   T3 Code, one child of the other provider reads the draft findings file and checks each claim
+   against its source and the code (read-only, no production access). Fix or mark each claim it
+   cannot confirm.
 2. Write the deliverable to its kind's folder (Step 2 table). `investigation` and `comms` files
    must have the ticket id in the file name. Findings need a `## Sources` section of `- [id] ...`
    entries, and every claim is tagged `measured` or `inferred` with an `[id]`, for example:
@@ -158,24 +204,38 @@ Docs and tooling go straight to **Close** once their gates pass.
 
 ### 1. Plan and get approval
 
-**Claude Code:** your very next tool call after `start` is `EnterPlanMode` (the only exception
-is `AskUserQuestion` for a question that blocks planning itself). Explore, ask the open
-questions, design the change, then `ExitPlanMode` so the user approves it.
+**First check the host, once per session:** `echo "$T3CODE_THREAD_ID"` (Bash) or
+`$env:T3CODE_THREAD_ID` (PowerShell). Set means you are in T3 Code.
 
-**Inside T3 Code** `ExitPlanMode` returns an error ("The client captured your proposed
-plan..."). That is expected: a hook has recorded the proposal. If the result contains "client
-captured your proposed plan", or `T3CODE_THREAD_ID` is set and the result is anything but an
-approval, do not end the turn. Your next tool call is `AskUserQuestion` with exactly one
-question, written exactly like this:
+*(parallel)* **Explore, then review the plan.** Before you write the plan, dispatch 2 to 3
+read-only explorers in one message, each with one question the others do not have (for example:
+contracts and callers, existing tests, failure cases). Skip this when the ticket names the files
+and the change touches 2 files or fewer. When the plan is written and before you show it for
+approval, run the plan review of `{{skill_dir}}/{{skill.plan-review}}/SKILL.md`, Part 1
+(`{{atw}} plan-review-packet --plan-file <plan>`, or `{{atw}} plan-review-skip --why "<reason>"`
+when no other provider is available). While parallel mode is on, `plan` and the T3 `Plan`
+question are refused until one of the two exists.
 
-- `header`: `Plan`
-- `question`: `Approve this plan?`
-- `options`: `Approve` (description "Start implementing this plan") and `Decline`
-  (description "Don't implement; tell me what to change"); `multiSelect`: false
+**Claude Code outside T3 Code:** your very next tool call after `start` is `EnterPlanMode` (the
+only exception is `AskUserQuestion` for a question that blocks planning itself). Explore, ask the
+open questions, design the change, then `ExitPlanMode` so the user approves it.
 
-Only the answer `Approve` approves the plan. `Decline` or the user's own text means: revise the
-plan with that feedback, then `ExitPlanMode` again, then ask again. A hook turns `Approve` into
-the same approval that `ExitPlanMode` gives natively, so you do not need `--no-plan-mode` in T3.
+**Claude Code inside T3 Code: never call `EnterPlanMode` or `ExitPlanMode`.** T3 captures
+`ExitPlanMode` and cannot end plan mode, so the session would stay in plan mode: every later
+edit and every delegated child would then need the user's approval. Plan without plan mode:
+
+1. Explore and ask the open questions in the normal mode.
+2. Write the plan to `.atw/tmp/<TICKET>-plan.md` and show it to the user (`send_to_user`, or in
+   your message).
+3. Ask `AskUserQuestion` with exactly one question: `header` `Plan`, any question text, the
+   options `Approve` (description "Start implementing this plan") and `Decline` (description
+   "Don't implement; tell me what to change"), `multiSelect` false. Never fill in `answers`
+   yourself.
+
+That question is the proposal, and only the user's `Approve` to that same question approves the
+plan. `Decline` or the user's own text means: revise the plan, show it again, and ask a new
+`Plan` question. A new `Plan` question replaces the earlier plan, also an approved one.
+`ExitPlanMode` and `--no-plan-mode` have no effect in T3 Code.
 
 Then:
 
@@ -183,9 +243,9 @@ Then:
 {{atw}} plan --files "path/a,tests/test_a,path/b"
 ```
 
-`plan` refuses unless the plan was approved after `start` (a real `ExitPlanMode`, or `Approve`
-in T3 Code). A genuine one-liner where a
-plan round-trip is theater (isolated scope only): say so, then
+`plan` refuses unless the plan was approved after `start` and no newer plan was proposed since
+(a real `ExitPlanMode`, or `Approve` to the `Plan` question in T3 Code). Outside T3 Code, for a
+genuine one-liner where a plan round-trip is theater (isolated scope only): say so, then
 `{{atw}} plan --files "..." --no-plan-mode --why "<reason>"`. The skip is recorded.
 
 **Codex and other hosts:** use your host's planning mode. Save the plan to
@@ -196,6 +256,10 @@ plan round-trip is theater (isolated scope only): say so, then
 ```
 
 The plan is copied and hashed. Editing it afterwards makes the plan gate stale.
+
+Once `plan` succeeds, if the `shared-memory` MCP tools are available, record a `work` record
+for this change (branch, Jira key if there is one, a one-line scope), as the `shared-memory`
+skill describes. Never cite the local ticket number.
 
 Before you edit protected source or tests, the plan gate must pass (Claude Code asks you to
 confirm such edits until then).
@@ -281,6 +345,27 @@ packet path** to a reviewer with no memory of this session:
 
 Then: `{{atw}} accept-review --report <report path>`.
 
+*(parallel)* **Round 1 from several angles.** While parallel mode is on, the first
+`review-packet` writes one packet per angle (`parallel.angles`, default `correctness`,
+`intent`, `integration`) on one frozen patch, and prints each packet and report path. Start one
+fresh reviewer per angle **in one message**, each with only its packet path and the prompt above
+(T3 Code, Claude host: the `intent` angle is a Claude `Agent`, the others go to the other
+provider through `delegate_task` as in the T3 route below; outside T3 Code, all are Claude
+`Agent`s; Codex host: the `intent` angle goes to Claude through `delegate_task` in T3 Code, the
+others are native sub-agents). Do not edit files until all are back. Then accept each report:
+`{{atw}} accept-review --report <path>`.
+
+- **Claude host:** the gate passes when every angle is accepted, or when at least two are and
+  each missing one is recorded: `{{atw}} accept-review --missing <angle> --why "<what failed>"`.
+  `--missing` is refused for an angle whose report exists with an open item: a finding is never
+  dropped. With fewer than two good reports, make one whole-diff packet instead:
+  `{{atw}} review-packet --whole` (it replaces the angle round) and dispatch one reviewer.
+- **Codex and other hosts:** every angle must be accepted. If one fails, make one whole-diff
+  packet with `{{atw}} review-packet --whole`.
+- If parallel mode goes off while an angle round is pending, also use `review-packet --whole`.
+- Open findings block the gate as usual; fix them and run a normal delta round 2. Only round 1
+  uses angles.
+
 **T3 Code route** (Claude Code only; also for the simplify packet in Step 4 and the
 verification packet in Step 5b). A reviewer from
 another model family finds problems that the author's model does not see.
@@ -364,6 +449,14 @@ Note the result for close.
 
 ## Close
 
+If the `shared-memory` MCP tools are available, first record what this ticket confirmed, as the
+`shared-memory` skill's "Record what you confirm" section describes: decisions the user made
+(with `decided_by`), agent choices nobody approved, deferred work, pitfalls, and the new status
+of the `work` record, if one was recorded. Cite Jira keys, pushed commits, PR numbers or a
+`conversation` source, never the local ticket number or a local notes path. Investigation
+findings count too: record the confirmed conclusion, never prod data, ids, counts tied to people
+or query results. A failed `record_fact` does not block close; name it in the closing message.
+
 ```
 {{atw}} close --note "<one line>" [--context updated|no-op --why "<reason>"]
 ```
@@ -372,5 +465,11 @@ Note the result for close.
 log. The ticket file is never modified. Finish with a short report: what changed, the
 evidence (gates), assumptions you made, follow-ups, and anything you did not do. Say what was
 run for real and what was not.
+
+**Linked worktree.** When the run worked in a linked git worktree and the work is committed and
+pushed, remove that worktree when the user or the project's rules ask for it, with
+`{{atw}} worktree remove <path>` and never a plain `git worktree remove --force`. It refuses while
+a run is open there or work is not committed and pushed, and it keeps the worktree's
+`.atw/tmp` notes in the main checkout.
 
 To abandon a run: `{{atw}} abort --why "<reason>"`. At any time: `{{atw}} status`.

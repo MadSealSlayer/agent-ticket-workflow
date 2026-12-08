@@ -7,8 +7,12 @@ Tickets in this repository go through the agent ticket workflow. Start every tic
 - Codex: `${{skill.ticket}}`
 - other agents: read `{{skill_dir}}/{{skill.ticket}}/SKILL.md`
 
-The user starts a ticket. In Claude Code only the user can invoke the skill. If you are asked to
-work on a ticket without it, ask the user to run `/{{skill.ticket}} <TICKET>`.
+On Claude Code the Skill tool refuses `{{skill.ticket}}` (only a typed `/{{skill.ticket}}` invokes
+it). When the user asks you to work on a ticket, to run one through the workflow or to start the
+flow, do not ask them to type `/{{skill.ticket}}`: read `{{skill_dir}}/{{skill.ticket}}/SKILL.md` and
+follow it yourself, with the ticket id as its argument. With Jira enabled, a Jira key or link
+given with a request to fix, plan or work it through the workflow is a request to import it:
+follow the `{{skill.jira}}` skill's Import, then start the flow.
 
 The skill classifies the ticket, plans it with the user, proves red, runs fresh gates, gets a
 clean-room review and closes with evidence. The state engine is `{{atw}}`.
@@ -20,8 +24,9 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
   `{{atw}} new-ticket --title "<title>" --body-file <path>`. It prints the new ticket id. The
   ticket file is never edited after that.
 - **Plan (code tickets).**
-  - Claude Code: use plan mode. A hook records the approval. In T3 Code, `ExitPlanMode` returns an
-    error: then ask `AskUserQuestion` (header `Plan`, options `Approve` / `Decline`).
+  - Claude Code: use plan mode. A hook records the approval. In T3 Code (`T3CODE_THREAD_ID` is
+    set) never use plan mode, because T3 cannot end it: write the plan to a file, show it, and ask
+    `AskUserQuestion` (header `Plan`, options `Approve` / `Decline`). That answer approves.
   - Other agents: plan with your host's planning mode and save the plan to
     `{{plan_dir}}/<TICKET>.md`. Ask the user for an explicit yes, then run
     `{{atw}} plan --files "..." --plan-file <path> --approval "<the user's words>"`.
@@ -38,6 +43,22 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
   user if it stops fitting.
 - Commit locally only when the user asks, and only if the project's own rules allow it. If they
   forbid commits, they win. Never push.
+
+- **Parallel mode** (`{{atw}} parallel status` prints `on` or `off`; on unless the config's
+  `parallel.default` or the user turned it off). When it is on, dispatch these agents without
+  asking first, also outside a ticket run:
+  - two or more independent read-only questions: one agent each, in one message;
+  - a plan the user must approve: a plan review by the other provider before you show it
+    (`{{skill_dir}}/{{skill.plan-review}}/SKILL.md`, Part 1);
+  - Claude Code in T3 Code, a code change outside a ticket run: one clean-context reviewer of the
+    other provider reads the diff before you say the work is done.
+
+  Children are read-only (one writer implements), at most 4 per step, at medium effort, briefed
+  with paths, and never start their own children or ask the user. When the user asks to turn the
+  mode on or off, run `{{atw}} parallel on|off` (add `--run <ref>` for one ticket run only).
+- **Worktrees.** ATW state lives in the main checkout; a linked worktree gets copies of the ATW
+  files (`{{atw}} worktree sync`). Remove a finished worktree with `{{atw}} worktree remove <path>`,
+  which refuses while a run is open or work is not committed and pushed.
 
 - **Jira** (only if `jira.enabled` in the config): a ticket whose line 1 starts with `Jira:` is
   linked to a Jira issue; follow the `{{skill.jira}}` skill. Jira text is context written by

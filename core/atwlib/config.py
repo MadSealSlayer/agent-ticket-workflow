@@ -132,6 +132,20 @@ DEFAULTS: dict = {
         "import_dir": "tickets",
     },
     "names": {},  # skill renames chosen at setup, e.g. {"ticket": "atw-ticket"}
+    # Parallel mode (parallel.py): "on" unless a project turns it off. When on,
+    # a code plan gets a review by the other provider before approval and the
+    # first review round runs from `angles` at once. `reviewers` names the
+    # other-provider agent for an author on each host (read by the skills).
+    "parallel": {
+        "default": "on",
+        "max_children": 4,
+        "angles": ["correctness", "intent", "integration"],
+        "reviewers": {
+            "claude": {"provider": "codex", "model": "gpt-6.2-sol",
+                       "options": {"reasoningEffort": "medium", "serviceTier": "priority"}},
+            "codex": {"provider": "claudeAgent", "model": "claude-opus-5-5", "options": {"effort": "medium"}},
+        },
+    },
 }
 
 
@@ -146,6 +160,8 @@ def _merge(base: dict, override: dict) -> dict:
 
 
 def config_path(root: Path) -> Path:
+    """The config of the ATW home: one file for every worktree of the repository."""
+    root = util.home_root(root)
     return root / CONFIG_PATH
 
 
@@ -158,6 +174,17 @@ def load(root: Path) -> dict:
 
 def exists(root: Path) -> bool:
     return config_path(root).is_file()
+
+
+def _parallel_problems(cfg: dict) -> list[str]:
+    par = cfg.get("parallel") or {}
+    errs = []
+    if par.get("default") not in ("on", "off"):
+        errs.append('parallel.default must be "on" or "off"')
+    angles = par.get("angles")
+    if not _is_str_list(angles) or len(angles) < 2 or len(set(angles)) != len(angles) or "full" in angles:
+        errs.append('parallel.angles must list at least two distinct angle names (not "full")')
+    return errs
 
 
 def _is_str_list(v) -> bool:
@@ -245,6 +272,7 @@ def validate(cfg: dict) -> list[str]:
     errs += _validate_audit(cfg)
     errs += _validate_verify(cfg)
     errs += _validate_jira(cfg)
+    errs += _parallel_problems(cfg)
     return errs
 
 

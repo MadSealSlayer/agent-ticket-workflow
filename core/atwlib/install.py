@@ -32,6 +32,8 @@ Plan shape (JSON), see templates/install-plan.example.json:
                    (it ignores AGENTS.md then). auto: CLAUDE.md in commit mode,
                    CLAUDE.local.md in local mode, nothing when no CLAUDE file exists
   claude_settings  "merge" (.claude/settings.json) | "local" (.claude/settings.local.json)
+                   | "user" (~/.claude/settings.json through ~/.atw/atw-hook.py, which runs only
+                   for checkouts registered in ~/.atw/homes.json; every linked worktree is covered)
                    | "skip"   (default: merge in commit mode, local in local mode)
   ignore           "gitignore" | "exclude" (.git/info/exclude) | "skip"
                    (default: gitignore in commit mode, exclude in local mode; in local
@@ -56,7 +58,7 @@ from . import config, util
 MANIFEST = ".atw/install-manifest.json"
 BOOTSTRAP = ".atw/staging/bootstrap.json"
 CORE_DEST = ".atw/core"
-SKILL_NAMES = ("ticket-setup", "ticket", "ticket-investigation", "ticket-audit",
+SKILL_NAMES = ("ticket-setup", "ticket", "ticket-investigation", "ticket-audit", "plan-review",
                "project-context-loading", "project-context-updating", "ste-writing", "jira")
 TEXT_EXT = (".md", ".txt", ".json", ".py")
 BEGIN, END = "<!-- atw:begin -->", "<!-- atw:end -->"
@@ -148,8 +150,63 @@ def remove_block(text: str, begin: str, end: str) -> str:
     return head + text[stop:]
 
 
+USER_SHIM = "atw-hook.py"
+USER_RUNPY = ("import os,runpy,sys;p=sys.argv[1];sys.argv=sys.argv[1:];"
+              "os.path.isfile(p) and runpy.run_path(p,run_name='__main__')")
+
+
 def _is_ours(entry: dict) -> bool:
-    return ".atw/core/atw.py" in json.dumps(entry)
+    text = json.dumps(entry)
+    return ".atw/core/atw.py" in text or USER_SHIM in text
+
+
+def user_hook_fragment(raw: str, launcher: str, shim: Path) -> dict:
+    """The project fragment rewritten for the user-level settings: every hook
+    runs the shim (a no-op when it is missing), plus a SessionStart hook that
+    repairs a worktree's copies."""
+    fragment = hook_fragment(raw, launcher)
+    argv = split_launcher(launcher)
+    for groups in fragment.get("hooks", {}).values():
+        for group in groups:
+            for h in group.get("hooks", []):
+                name = (h.get("args") or ["?"])[-1]
+                h["command"] = argv[0]
+                h["args"] = argv[1:] + ["-c", USER_RUNPY, util.posix(shim), name]
+    session = {"hooks": [{"type": "command", "command": argv[0],
+                          "args": argv[1:] + ["-c", USER_RUNPY, util.posix(shim), "sessionstart"], "timeout": 60}]}
+    fragment.setdefault("hooks", {})["SessionStart"] = [session]
+    return fragment
+
+
+def register_user_hooks(root: Path, payload: Path, launcher: str) -> list[str]:
+    """Install the shim, register this home, merge our entries into the user
+    settings (theirs kept, a backup first). Returns what changed."""
+    user = util.user_home()
+    atw_dir = user / ".atw"
+    atw_dir.mkdir(parents=True, exist_ok=True)
+    shim = atw_dir / USER_SHIM
+    shim.write_bytes((payload / "adapters/claude-code" / USER_SHIM).read_bytes())
+    registry = atw_dir / "homes.json"
+    homes = (util.read_json(registry, default={}) or {}).get("homes") or []
+    if not any(util.same_path(h, root) for h in homes if Path(h).exists()):
+        homes.append(util.posix(root.resolve()))
+    util.write_json(registry, {"homes": homes})
+    settings_path = user / ".claude" / "settings.json"
+    raw = settings_path.read_text(encoding="utf-8") if settings_path.is_file() else ""
+    try:
+        current = json.loads(raw or "{}")
+    except Exception as e:
+        raise ApplyError(f"{settings_path} is not valid JSON ({e}); fix it or choose another claude_settings")
+    fragment = user_hook_fragment((payload / "adapters/claude-code/settings.fragment.json").read_text(encoding="utf-8"),
+                                  launcher, shim)
+    merged, _ = merge_settings(current, fragment)
+    if raw:
+        backup = atw_dir / "backup" / f"settings.{util.now_iso()[:19].replace(':', '')}.json"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        backup.write_text(raw, encoding="utf-8")
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    return [util.posix(shim), util.posix(registry), util.posix(settings_path)]
 
 
 def merge_settings(current: dict, fragment: dict) -> tuple[dict, list]:
@@ -289,7 +346,7 @@ def build(root: Path, plan: dict, payload: Path) -> tuple[Writer, dict, list[str
     hosts = plan.get("hosts") or []
     if not hosts or any(h not in config.HOSTS for h in hosts):
         problems.append(f"hosts must be a non-empty subset of {config.HOSTS}")
-    for key, allowed in (("git_mode", ("commit", "local")), ("claude_settings", ("merge", "local", "skip")),
+    for key, allowed in (("git_mode", ("commit", "local")), ("claude_settings", ("merge", "local", "user", "skip")),
                          ("ignore", ("gitignore", "exclude", "skip")), ("agents_md", ("block", "skip")),
                          ("gitignore", ("block", "skip")), ("context_index", ("create", "skip"))):
         if plan.get(key) is not None and plan[key] not in allowed:
@@ -401,7 +458,7 @@ def build(root: Path, plan: dict, payload: Path) -> tuple[Writer, dict, list[str
         block = f"{BEGIN}\n@{target}\n{END}"
         w.shared_file(rel, upsert_block(text_of(rel), block, BEGIN, END).encode(), "Claude bridge (@import)")
         record(rel, "block")
-    if t["claude_settings"] != "skip":
+    if t["claude_settings"] not in ("skip", "user"):
         rel = ".claude/settings.json" if t["claude_settings"] == "merge" else ".claude/settings.local.json"
         try:
             current = json.loads(text_of(rel) or "{}")
@@ -482,6 +539,35 @@ def build(root: Path, plan: dict, payload: Path) -> tuple[Writer, dict, list[str
     return w, {"manifest": new_manifest, "removals": removals}, notes
 
 
+def _install_worktree_support(root: Path, launcher: str) -> None:
+    """Local mode: a post-checkout block syncs each new worktree, and every
+    existing worktree is synced now."""
+    from . import worktrees
+    hooks = worktrees.hooks_dir(root)
+    if hooks is not None:
+        hook = hooks / "post-checkout"
+        current = hook.read_text(encoding="utf-8") if hook.is_file() else ""
+        text = worktrees.post_checkout_text(current, worktrees.hook_block(root, launcher))
+        if text is None:
+            print(f"  note   {util.posix(hook)} is not a shell script; add this to it to sync new worktrees:")
+            print("         " + worktrees.hook_block(root, launcher).replace("\n", "\n         "))
+        elif text != current:
+            hooks.mkdir(parents=True, exist_ok=True)
+            hook.write_text(text, encoding="utf-8", newline="\n")
+            try:
+                hook.chmod(0o755)
+            except OSError:
+                pass
+            print(f"  hook   {util.posix(hook)} (syncs a new worktree)")
+    for wt in worktrees.linked(root):
+        try:
+            r = worktrees.sync(root, wt)
+        except Exception as e:  # one broken worktree never fails the install
+            print(f"  note   could not sync {util.posix(wt)}: {e}")
+            continue
+        print(f"  sync   {util.posix(wt)}: {len(r['write'])} written, {len(r['kept'])} kept")
+
+
 def apply(root: Path, plan_path: Path, dry_run: bool = False, payload: Path | None = None) -> int:
     payload = payload or default_payload() or (root / ".atw" / "staging")
     if not (payload / "VERSION").is_file():
@@ -546,6 +632,11 @@ def apply(root: Path, plan_path: Path, dry_run: bool = False, payload: Path | No
         except FileNotFoundError:
             pass
     util.write_json(root / MANIFEST, extra["manifest"])
+    if t["claude_settings"] == "user":
+        for changed in register_user_hooks(root, payload, extra["manifest"].get("launcher") or "python"):
+            print(f"  user   {changed}")
+    if t["git_mode"] == "local" and util.is_git_repo(root):
+        _install_worktree_support(root, extra["manifest"].get("launcher") or "python")
     if backup.exists():
         print(f"  backups of changed files: {util.rel(root, backup)}/")
     print(f"done. Next: {tokens(plan, config._merge(config.DEFAULTS, plan.get('config') or {}), '')['atw']} doctor")

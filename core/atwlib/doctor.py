@@ -20,6 +20,7 @@ MANIFEST = ".atw/install-manifest.json"
 
 # (event, tool) pairs our hook entries must cover; None = no matcher (Stop).
 HOOK_COVERAGE = (("Stop", None), ("PreToolUse", "Bash"), ("PreToolUse", "Edit"), ("PreToolUse", "ExitPlanMode"),
+                 ("PreToolUse", "AskUserQuestion"),
                  ("PostToolUse", "ExitPlanMode"), ("PostToolUse", "AskUserQuestion"))
 
 
@@ -32,6 +33,44 @@ def _matches(matcher, tool: str | None) -> bool:
         return False
 
 
+def _user_hooks_check(r, root: Path) -> None:
+    user = util.user_home()
+    shim = user / ".atw" / "atw-hook.py"
+    settings_path = user / ".claude" / "settings.json"
+    homes = (util.read_json(user / ".atw" / "homes.json", default={}) or {}).get("homes") or []
+    try:
+        settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
+    except Exception:
+        r.fail(f"{util.posix(settings_path)} is not valid JSON")
+        return
+    missing = missing_hook_coverage(settings)
+    if not shim.is_file():
+        r.fail(f"user-level hook shim {util.posix(shim)} is missing - re-run setup (apply)")
+    elif missing:
+        r.fail(f"user-level Claude hooks missing for: {', '.join(missing)} - re-run setup (apply)")
+    elif not any(util.same_path(h, root) for h in homes if Path(h).exists()):
+        r.fail(f"this checkout is not registered in {util.posix(user / '.atw' / 'homes.json')}, so the user-level "
+               "hooks do nothing here - re-run setup (apply)")
+    else:
+        r.ok("Claude hooks registered at user level (every worktree of this repository)")
+
+
+def _worktrees_check(r, root: Path) -> None:
+    from . import worktrees
+    found = worktrees.linked(root)
+    stale = [util.posix(wt) for wt in found if worktrees.is_stale(root, wt)]
+    if stale:
+        r.warn(f"{len(stale)} linked worktree(s) miss workflow files: {', '.join(stale[:3])} - "
+               "run: atw worktree sync --all")
+    elif found:
+        r.ok(f"{len(found)} linked worktree(s) have the workflow files")
+    hooks = worktrees.hooks_dir(root)
+    hook = hooks / "post-checkout" if hooks else None
+    if hook and not (hook.is_file() and worktrees.HOOK_BEGIN in hook.read_text(encoding="utf-8", errors="ignore")):
+        r.warn("no post-checkout block: a new worktree gets the workflow files only at its first session start "
+               "(or atw worktree sync) - re-run setup (apply)")
+
+
 def missing_hook_coverage(settings: dict) -> list[str]:
     """The (event, tool) pairs that none of our hook entries covers, as
     "Event" or "Event:Tool". An install from before plan approval in T3 Code
@@ -39,7 +78,8 @@ def missing_hook_coverage(settings: dict) -> list[str]:
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
     out = []
     for event, tool in HOOK_COVERAGE:
-        ours = [e for e in hooks.get(event) or [] if isinstance(e, dict) and ".atw/core/atw.py" in json.dumps(e)]
+        ours = [e for e in hooks.get(event) or [] if isinstance(e, dict)
+                and (".atw/core/atw.py" in json.dumps(e) or "atw-hook.py" in json.dumps(e))]
         if not any(_matches(e.get("matcher"), tool) for e in ours):
             out.append(event if tool is None else f"{event}:{tool}")
     return out
@@ -149,7 +189,9 @@ def run(root: Path, run_commands: bool = False) -> int:
                 else:
                     r.fail(f"Claude hooks missing in {rel} for: {', '.join(missing)} - the entries are absent or "
                            "from an older version; re-run setup (apply) to update them")
-            if not hook_files:
+            if (manifest.get("targets") or {}).get("claude_settings") == "user":
+                _user_hooks_check(r, root)
+            elif not hook_files:
                 r.warn("Claude hooks were skipped at setup - the Stop gate is not enforced in Claude Code")
         blocks = [rel for rel, k in kinds.items() if k == "block"]
         for rel in blocks:
@@ -175,9 +217,10 @@ def run(root: Path, run_commands: bool = False) -> int:
             if k == "ignore" and Path(rel).is_absolute():
                 r.warn(f"linked worktree: our ignore block is in {rel}, which is shared with the main checkout "
                        "and every other worktree - the same paths are hidden from git there too")
-        for event in ("stop", "guard", "planmode", "planproposed"):
+        for event in ("stop", "guard", "planmode", "planproposed", "sessionstart"):
             res = subprocess.run([sys.executable, str(root / ".atw/core/atw.py"), "hook", event],
-                                 input="{}", capture_output=True, text=True, cwd=root,
+                                 input="{}", capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 cwd=root,
                                  env={**os.environ, "ATW_PROJECT_DIR": str(root)})
             if res.returncode != 0:
                 r.fail(f"hook '{event}' exited {res.returncode}: {res.stderr.strip()[:200]}")
@@ -188,6 +231,13 @@ def run(root: Path, run_commands: bool = False) -> int:
                 r.fail(f"skill '{name}' is not installed anywhere")
         if skills:
             r.ok(f"skills: {', '.join(skills.values())}")
+
+        if mode == "local" and util.is_git_repo(root):
+            _worktrees_check(r, root)
+        for run in state.open_runs(root):
+            if state.worktree_gone(run, root):
+                r.warn(f"open run {run['ticket']}/{run['run_id']} works in {run.get('worktree')}, which is gone - "
+                       f"abort it (atw abort --run {run['ticket']}/{run['run_id']} --why ...)")
 
     # Run state must stay out of git (checked by git itself, so .gitignore,
     # .git/info/exclude and a global excludes file all count).

@@ -67,6 +67,18 @@ class Verify(Project):
         self.ok("accept-verify", "--run", ref, "--report", self.report(v_out, CHECKED, "verifier"))
         self.ok("close", "--run", ref)
 
+    def test_settled_decisions_reach_the_verifier_and_override_the_ticket_wording(self):
+        ref = self.implemented()
+        self.ok("decide", "--run", ref, "--item", "sub is a CLI subcommand, not a new script",
+                "--verdict", "settled-question", "--why", "the user picked it")
+        packet = (self.root / re.search(r"packet: +(\S+)", self.ok("verify-packet", "--run", ref)).group(1)
+                  ).read_text(encoding="utf-8")
+        self.assertIn("sub is a CLI subcommand, not a new script", packet)
+        self.assertIn("override the ticket's wording", packet)
+        review = (self.root / re.search(r"packet: +(\S+)", self.ok("review-packet", "--run", ref)).group(1)
+                  ).read_text(encoding="utf-8")
+        self.assertIn("the decision is the requirement", review)
+
     def test_report_rules(self):
         ref = self.implemented()
         out = self.ok("verify-packet", "--run", ref)

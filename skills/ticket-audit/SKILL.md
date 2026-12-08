@@ -37,6 +37,13 @@ raise it as a finding, even if you would have decided differently.
 each listed open item is resolved, cleanly, and (b) the lines that changed since the previous
 round's patch. Do not re-review the whole diff.
 
+**Angle mode (parallel round 1):** if the packet header has an `angle:` line, other reviewers
+cover the other angles of the same patch at the same time. Do only the checks of step 1 that
+belong to your angle: `correctness` = checks 2 and 3, `intent` = check 1, `integration` =
+checks 4 and 5 (`full` = all five). A serious problem you see outside your angle is still a
+finding: report it. Only the `intent` angle fills the Intent check table; the others write
+"covered by the intent angle" there. As a delegated reviewer, do the check 4 search yourself.
+
 If the patch is empty, say so in the Summary and write a report with empty sections. Do not
 invent findings.
 

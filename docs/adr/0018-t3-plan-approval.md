@@ -46,3 +46,25 @@ trusts `tool_input.answers` as the host UI filled it: an agent that fabricated t
 own tool call could pass the gate. That is the same level of trust the native route gives the
 host's plan dialog. An install that is not upgraded keeps working natively but cannot approve a
 plan in T3, and doctor says so.
+
+## Amendment (0.4.0): no plan mode in T3 Code
+
+The first version still sent the agent into plan mode in T3. T3 captures `ExitPlanMode` and never
+ends plan mode, so the session stayed in it: every later edit and every `delegate_task` asked the
+user for approval, and native subagents could not write. Adopted from the backend harness:
+
+- In T3 Code (`T3CODE_THREAD_ID` set) the agent never calls `EnterPlanMode`. It writes the plan
+  to a file, shows it, and asks the `Plan` question. `PreToolUse` on that `AskUserQuestion` is
+  the proposal; `ExitPlanMode` proposes and approves nothing there, so a stray call cannot void
+  an approved plan.
+- The proposal records its proposer: session, `tool_use_id` of the question, and whether the
+  question arrived with an answer already filled in. Only an `Approve` to that same question
+  approves. An answer that arrived with the question, an answer to another question, or
+  answers in `tool_input` and `tool_response` that disagree approve nothing. This closes the
+  fabricated-answer gap named above for answers sent with the question itself.
+- A newer proposal voids an earlier approval: `atw plan` refuses while a plan proposed after the
+  last approval waits for its answer.
+- Any question text counts; the `Plan` header marks the question.
+- `--no-plan-mode` is refused in T3 Code. `start`, `plan`, Stop and status hints name the T3 route.
+- Keys: an unbound session's stamps are keyed by its checkout (worktrees can share a branch or have
+  none), not by its branch.

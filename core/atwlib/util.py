@@ -131,16 +131,61 @@ def glob_match(path: str, patterns) -> bool:
 # ---------------------------------------------------------------------------
 
 def project_root(start: Path | None = None) -> Path:
-    """$ATW_PROJECT_DIR, then $CLAUDE_PROJECT_DIR, then git toplevel, then cwd."""
-    for var in ("ATW_PROJECT_DIR", "CLAUDE_PROJECT_DIR"):
-        env = os.environ.get(var)
-        if env and Path(env).is_dir():
-            return Path(env).resolve()
+    """The code root: $ATW_PROJECT_DIR, then the git toplevel of `start` (or
+    the cwd), then $CLAUDE_PROJECT_DIR, then the cwd.
+
+    The checkout a command or hook runs in wins over $CLAUDE_PROJECT_DIR: a
+    session started in the main checkout can work in a linked worktree (a
+    subagent, a `cd`), and its edits belong to that worktree."""
+    env = os.environ.get("ATW_PROJECT_DIR")
+    if env and Path(env).is_dir():
+        return Path(env).resolve()
     cwd = start or Path.cwd()
     rc, out = git(cwd, "rev-parse", "--show-toplevel")
     if rc == 0 and out.strip():
         return Path(out.strip()).resolve()
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    if env and Path(env).is_dir():
+        return Path(env).resolve()
     return cwd.resolve()
+
+
+def user_home() -> Path:
+    """The user's home for ~/.atw and ~/.claude ($ATW_USER_HOME in tests)."""
+    return Path(os.environ.get("ATW_USER_HOME") or Path.home())
+
+
+def in_t3() -> bool:
+    """True when the host is T3 Code, which captures ExitPlanMode."""
+    return bool(os.environ.get("T3CODE_THREAD_ID"))
+
+
+_HOMES: dict[str, Path] = {}
+
+
+def home_root(root: Path) -> Path:
+    """The ATW home of a checkout: the main worktree of its repository (the
+    first entry of `git worktree list`). Config, core, tickets, runs and plan
+    stamps live only there, so every linked worktree shares them. A checkout
+    that is not in git, or whose main worktree is bare or gone, is its own home."""
+    key = str(root)
+    if key not in _HOMES:
+        home = root
+        rc, out = git(root, "worktree", "list", "--porcelain")
+        if rc == 0:
+            first = next((line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")), "")
+            block = out.split("\n\n", 1)[0].splitlines()
+            if first and "bare" not in block and Path(first).is_dir():
+                home = Path(first)
+        _HOMES[key] = home.resolve()
+    return _HOMES[key]
+
+
+def same_path(a: Path | str, b: Path | str) -> bool:
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------------------

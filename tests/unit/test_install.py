@@ -53,7 +53,7 @@ class InstallBase(unittest.TestCase):
         p.write_text(text, encoding="utf-8", newline="\n")
 
     def env(self):
-        e = {k: v for k, v in os.environ.items() if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE")}
+        e = {k: v for k, v in os.environ.items() if k not in ("ATW_RUN", "CLAUDE_PROJECT_DIR", "CLAUDECODE", "T3CODE_THREAD_ID")}
         e.update({"ATW_PROJECT_DIR": str(self.root), "ATW_HOST": "other", "PYTHONIOENCODING": "utf-8"})
         return e
 
@@ -150,14 +150,14 @@ class FreshInstall(InstallBase):
         self.assertEqual(agents_md.count("<!-- atw:begin -->"), 1)
 
         edited = self.root / ".claude/skills/ticket/SKILL.md"
-        edited.write_text(edited.read_text(encoding="utf-8") + "\nlocal note\n", encoding="utf-8")
+        edited.write_text(edited.read_text(encoding="utf-8") + "\natw-test-local-edit\n", encoding="utf-8")
         r = self.apply(plan)
         self.assertEqual(r.returncode, 1)
         self.assertIn("edited locally", r.stdout)
-        self.assertIn("local note", edited.read_text(encoding="utf-8"))
+        self.assertIn("atw-test-local-edit", edited.read_text(encoding="utf-8"))
         r = self.apply(self.plan(overwrite_modified=[".claude/skills/ticket/SKILL.md"]))
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertNotIn("local note", edited.read_text(encoding="utf-8"))
+        self.assertNotIn("atw-test-local-edit", edited.read_text(encoding="utf-8"))
 
     def test_renamed_skill_removes_old_unedited_copy(self):
         self.install()
@@ -376,21 +376,25 @@ class GitMode(InstallBase):
         self.assertFalse((self.root / ".claude/settings.local.json").exists())
         self.assertTrue((self.root / ".claude/settings.json").is_file())
 
-    def test_local_install_in_a_linked_worktree(self):
+    def test_install_from_a_linked_worktree_goes_to_the_home(self):
         main = self.root
-        git(main, "worktree", "add", "-q", "-b", "trial", str(self.tmp / "wt"))
-        self.root = self.tmp / "wt"
-        self.assertEqual(self.install().returncode, 0)
+        wt = self.tmp / "wt"
+        git(main, "worktree", "add", "-q", "-b", "trial", str(wt))
+        self.root = wt
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("ATW home", r.stdout)
+        self.assertTrue((main / ".atw/staging/VERSION").is_file())
+        self.assertFalse((wt / ".atw").exists())
+        self.root = main
         r = self.apply(self.plan(git_mode="local"))
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("linked worktree", r.stdout)
         shared = main / ".git/info/exclude"
         self.assertIn("/AGENTS.md", shared.read_text(encoding="utf-8"))
         self.assertEqual(self.git_status(), "")
-        self.assertEqual(git(main, "status", "--porcelain", "-uall").strip(), "")
+        self.assertEqual(git(wt, "status", "--porcelain", "-uall").strip(), "")
         doc = self.atw("doctor")
         self.assertEqual(doc.returncode, 0, doc.stdout)
-        self.assertIn("linked worktree", doc.stdout)
         manifest = json.loads((self.root / ".atw/install-manifest.json").read_text(encoding="utf-8"))
         self.assertFalse([k for k in manifest["merges"] if "\\" in k], manifest["merges"])
         # Moving to commit mode takes our block out of the shared file again.

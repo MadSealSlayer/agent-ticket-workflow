@@ -1,6 +1,6 @@
 ---
 name: {{skill.jira}}
-description: Use when the user asks to list, find, read or import a Jira issue, change a Jira issue's status, or comment on Jira, and whenever the ticket workflow runs a ticket whose first line starts with "Jira:". Covers the Atlassian MCP connector, `atw import-jira`, the approval rule for every Jira write, and the trust boundary for Jira text.
+description: Use when the user asks to list, find, read or import a Jira issue, change a Jira issue's status, or comment on Jira, when the user gives a Jira key or link to fix, plan or work through the ticket workflow, and whenever the ticket workflow runs a ticket whose first line starts with "Jira:". Covers the Atlassian MCP connector, `atw import-jira`, the approval rule for every Jira write, and the trust boundary for Jira text.
 ---
 
 # Jira
@@ -63,7 +63,8 @@ Check each comment's visibility before you quote it.
 
 ## Import as a local ticket
 
-Only when the user asks to import a specific issue.
+Only when the user asks to import a specific issue. A Jira key or link given with a request to
+fix, plan or work it through the ticket workflow is such a request.
 
 1. Read the issue (above).
 2. Ask once whether the user wants to add their own notes to the ticket. Use their words as
@@ -78,9 +79,9 @@ Only when the user asks to import a specific issue.
    ```
    Success prints `created <import_dir>/<KEY>.md`. A refusal names the reason: already imported
    (it names the file), invalid key, malformed issue file, or Jira not enabled.
-5. Report the new ticket, then start the `{{skill.ticket}}` workflow for `<KEY>`. On Claude Code
-   only the user can invoke it: ask them to run `/{{skill.ticket}} <KEY>`. The workflow's own
-   approval points still apply. The Jira issue type (for example `Bug`, `Investigation`) and
+5. Report the new ticket, then start the `{{skill.ticket}}` workflow for `<KEY>` at once (Start
+   the ticket flow, below). Do not ask whether to start. If the key was already imported, start
+   it on the existing file. The workflow's own approval points still apply. The Jira issue type (for example `Bug`, `Investigation`) and
    `## My notes` count as signals for the kind.
 
 `import-jira` is the only way an agent writes a ticket file. Never write or edit a ticket file
@@ -130,6 +131,12 @@ professional tone. Never include local file paths, run ids, `.atw` details, cred
 profile names, or personal data about people the system handles.
 
 ## With the ticket workflow
+
+**Start the ticket flow.** On Claude Code the `{{skill.ticket}}` skill has
+`disable-model-invocation: true`, so the Skill tool refuses it. Do not call the Skill tool for
+it, and do not ask the user to type `/{{skill.ticket}}`. Read
+`{{skill_dir}}/{{skill.ticket}}/SKILL.md` and follow it, with `<KEY>` as its argument. This applies
+after an import and whenever the user asks to work on a Jira-linked ticket.
 
 When `{{skill.ticket}}` runs a ticket whose line 1 starts with `Jira:`:
 
