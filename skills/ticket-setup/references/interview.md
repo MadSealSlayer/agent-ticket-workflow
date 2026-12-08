@@ -151,7 +151,10 @@ several angles (`parallel.angles`), and read-only work fans out (at most `parall
 children). The other provider is named per host in `parallel.reviewers`; confirm the ids
 against the host (T3 Code `orchestrator_capabilities`). Recommend `on`, with the `plan-review`
 skill installed; with it off, the skill is optional. Outside T3 Code there is no other provider,
-so each code plan records a skip.
+so each code plan records a skip. Claude children get a model by tier (`parallel.tiers`:
+light, standard, critical). Ask which areas of this project are critical
+(`parallel.critical_areas`, for example ranking, billing, auth); a child that analyzes one of
+them runs on the critical model.
 
 **D4. Investigation tools** (only if investigation is enabled). → `investigation.tools`,
 `investigation.notes`. Confirm the helpers you found and where credentials come from.

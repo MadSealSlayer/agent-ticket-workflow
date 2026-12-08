@@ -156,6 +156,26 @@
           "effort": "medium"
         }
       }
-    }
+    },
+    "tiers": {
+      "light": {
+        "agent": "haiku",
+        "delegate": "claude-haiku-5-5"
+      },
+      "standard": {
+        "agent": "sonnet",
+        "delegate": "claude-sonnet-5-5"
+      },
+      "critical": {
+        "agent": "opus",
+        "delegate": "claude-opus-5-5"
+      }
+    },
+    "critical_areas": [
+      "auth and permissions",
+      "data writes and migrations",
+      "money, credits and limits",
+      "production deploy"
+    ]
   }
 }

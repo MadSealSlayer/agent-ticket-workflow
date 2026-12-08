@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (0.4.0).
+Accepted (0.4.0). Model tiers added in 0.5.0.
 
 ## Context
 
@@ -32,6 +32,14 @@ per-project merge script.
   replaces a pending roster, and a retired roster's reports are refused. Rounds 2+ are normal
   delta rounds. This replaces the backend's merge script: each angle report is accepted on its
   own, so nothing is merged or reworded.
+- **Model tiers (0.5.0).** A Claude child without a model runs on the author's model, which is
+  slow for a data pull. Before each dispatch the author gives each Claude child a tier and sets
+  its model explicitly: `light` gets data, `standard` explains code, `critical` gives a verdict
+  for a gate or analyzes a critical area. A standard child goes up to critical in one of
+  `parallel.critical_areas` or across 3 or more files; each review is critical. The models are
+  `parallel.tiers` (`agent` for a native `Agent` call, `delegate` for `delegate_task`), and
+  `atw parallel tiers` prints them. Codex children keep `parallel.reviewers`. Adopted from the
+  backend harness, where it made fan-out cheaper and faster.
 - **Fan-out rules are instruction text.** Explorers, investigation hypotheses, the findings
   cross-check and non-ticket rules live in the ticket skill and the AGENTS block. Gates act only
   on an open run.
@@ -41,3 +49,4 @@ per-project merge script.
 - With the mode on, a code run outside T3 Code (no other provider) records a plan-review skip
   before `atw plan`.
 - Projects that want the 0.3 behavior set `parallel.default` to `off`.
+- A project that wants every Claude child on one model sets all three tiers to it.

@@ -136,6 +136,9 @@ DEFAULTS: dict = {
     # a code plan gets a review by the other provider before approval and the
     # first review round runs from `angles` at once. `reviewers` names the
     # other-provider agent for an author on each host (read by the skills).
+    # `tiers` gives each Claude child a model by its task (`atw parallel tiers`):
+    # `agent` for a native Agent call, `delegate` for delegate_task. A child of a
+    # `critical_areas` area moves from standard to critical.
     "parallel": {
         "default": "on",
         "max_children": 4,
@@ -145,8 +148,18 @@ DEFAULTS: dict = {
                        "options": {"reasoningEffort": "medium", "serviceTier": "priority"}},
             "codex": {"provider": "claudeAgent", "model": "claude-opus-5-5", "options": {"effort": "medium"}},
         },
+        "tiers": {
+            "light": {"agent": "haiku", "delegate": "claude-haiku-5-5"},
+            "standard": {"agent": "sonnet", "delegate": "claude-sonnet-5-5"},
+            "critical": {"agent": "opus", "delegate": "claude-opus-5-5"},
+        },
+        "critical_areas": ["auth and permissions", "data writes and migrations",
+                           "money, credits and limits", "production deploy"],
     },
 }
+
+
+TIERS = ("light", "standard", "critical")
 
 
 def _merge(base: dict, override: dict) -> dict:
@@ -184,6 +197,17 @@ def _parallel_problems(cfg: dict) -> list[str]:
     angles = par.get("angles")
     if not _is_str_list(angles) or len(angles) < 2 or len(set(angles)) != len(angles) or "full" in angles:
         errs.append('parallel.angles must list at least two distinct angle names (not "full")')
+    tiers = par.get("tiers")
+    if not isinstance(tiers, dict) or set(tiers) != set(TIERS):
+        errs.append("parallel.tiers must name exactly the tiers " + ", ".join(TIERS))
+    else:
+        for name in TIERS:
+            t = tiers[name]
+            if not isinstance(t, dict) or not all(isinstance(t.get(k), str) and t[k].strip()
+                                                  for k in ("agent", "delegate")):
+                errs.append(f"parallel.tiers.{name} needs non-empty \"agent\" and \"delegate\" model names")
+    if not _is_str_list(par.get("critical_areas")):
+        errs.append("parallel.critical_areas must be a list of strings")
     return errs
 
 

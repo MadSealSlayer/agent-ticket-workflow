@@ -8,7 +8,7 @@ import re
 
 from _helpers import Project, python_config
 
-from atwlib import state
+from atwlib import config, state
 
 PROOF = "tests/test_sub.py::test_sub"
 TEST_SUB = ("import sys, pathlib\n"
@@ -53,6 +53,43 @@ class Switch(Project):
         self.assertEqual(self.status(), "off")
         self.ok("parallel", "on")
         self.assertEqual(self.status(), "on")
+
+
+class ModelTiers(Project):
+    """Claude children get a model by tier (light, standard, critical), set
+    explicitly at each dispatch, never inherited from the main session."""
+    config = on_config()
+
+    def test_tiers_prints_each_tier_its_models_and_the_critical_areas(self):
+        out = self.ok("parallel", "tiers")
+        lines = out.strip().splitlines()
+        self.assertTrue(lines[0].startswith("light"), out)
+        self.assertIn("haiku", lines[0])
+        self.assertIn("claude-haiku-5-5", lines[0])
+        self.assertTrue(lines[1].startswith("standard") and "sonnet" in lines[1], out)
+        self.assertTrue(lines[2].startswith("critical") and "claude-opus-5-5" in lines[2], out)
+        self.assertIn("critical areas: auth and permissions", out)
+
+    def test_a_project_can_change_one_tier_and_the_critical_areas(self):
+        cfg = on_config()
+        cfg["parallel"]["tiers"] = {"standard": {"agent": "opus", "delegate": "claude-opus-5-5"}}
+        cfg["parallel"]["critical_areas"] = ["ranking"]
+        self.write_config(cfg)
+        lines = self.ok("parallel", "tiers").strip().splitlines()
+        self.assertIn("claude-opus-5-5", lines[1])
+        self.assertIn("claude-haiku-5-5", lines[0])
+        self.assertEqual(lines[-1], "critical areas: ranking")
+
+    def test_tiers_are_validated(self):
+        base = config.load(self.root)
+        self.assertEqual(config.validate(base), [])
+        par = base["parallel"]
+        for bad in ({**par, "tiers": {**par["tiers"], "light": {"agent": "", "delegate": "x"}}},
+                    {**par, "tiers": {k: v for k, v in par["tiers"].items() if k != "critical"}},
+                    {**par, "tiers": "haiku"},
+                    {**par, "critical_areas": "auth"}):
+            errs = config.validate({**base, "parallel": bad})
+            self.assertTrue(any(e.startswith("parallel.") for e in errs), (bad, errs))
 
 
 class PlanReview(Project):
