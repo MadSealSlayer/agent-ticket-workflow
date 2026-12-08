@@ -54,7 +54,9 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
     other provider reads the diff before you say the work is done.
 
   Children are read-only (one writer implements), at most 4 per step, at medium effort, briefed
-  with paths, and never start their own children or ask the user. When the user asks to turn the
+  with paths, and never start their own children or ask the user. Set the model of each Claude
+  child by its tier (`{{atw}} parallel tiers`): light to get data, standard to explain code,
+  critical for a review or a critical area. Never let a child inherit your model. When the user asks to turn the
   mode on or off, run `{{atw}} parallel on|off` (add `--run <ref>` for one ticket run only).
 - **Worktrees.** ATW state lives in the main checkout; a linked worktree gets copies of the ATW
   files (`{{atw}} worktree sync`). Remove a finished worktree with `{{atw}} worktree remove <path>`,

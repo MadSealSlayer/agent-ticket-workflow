@@ -377,6 +377,10 @@ def cmd_accept_review(root: Path, cfg: dict, args) -> int:
 
 def cmd_parallel(root: Path, cfg: dict, args) -> int:
     from atwlib import parallel
+    if args.action == "tiers":
+        for line in parallel.tier_lines(cfg):
+            out(line)
+        return 0
     run = None
     if args.run or args.ticket:
         run, root = _select(root, args)
@@ -694,8 +698,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--why")
     s.add_argument("--override", help="open Warning items the user accepts")
     s.add_argument("--user-approved", help="the user's approval, in their words")
-    s = add("parallel", cmd_parallel, help="parallel mode: status, on or off (all work, or one run with --run)")
-    s.add_argument("action", choices=("status", "on", "off"))
+    s = add("parallel", cmd_parallel, help="parallel mode: status, on or off (all work, or one run with --run); "
+                                            "tiers prints the model of each child tier")
+    s.add_argument("action", choices=("status", "on", "off", "tiers"))
     s = add("plan-review-packet", cmd_plan_review_packet, help="write a plan review packet (parallel mode)")
     s.add_argument("--plan-file", required=True)
     s = add("plan-review-skip", cmd_plan_review_skip, help="record why the plan review did not run")

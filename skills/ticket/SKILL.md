@@ -59,7 +59,23 @@ Rules for every dispatch:
   Tell a reviewer what the requirement is, not how you reasoned.
 - **Children never** run `{{atw}}`, ask the user a question, or start their own children.
 - **Effort.** Medium for every child (set it explicitly), high only for a child that must
-  produce exact figures or estimates. Never a lightweight model for a review.
+  produce exact figures or estimates.
+- **Model tier (Claude children).** A Claude child without a model runs on your model, which is
+  usually the slowest one. Before each dispatch, give each Claude child a tier and set its model
+  explicitly: `model` on the `Agent` call, `target.model` on `delegate_task`.
+  `{{atw}} parallel tiers` prints the model of each tier and the project's critical areas.
+  - **Light:** the child gets or finds data, and you judge the result (log scans, counts,
+    "where is X", lists of callers, rows from a query).
+  - **Standard:** the child reads and explains code, and you decide (plan explorers,
+    investigators on a path that is not critical).
+  - **Critical:** the child gives a verdict that controls a gate, or analyzes a critical area.
+
+  Select the tier from the child's task. A Light child stays Light, also in a critical area.
+  A Standard child goes up to Critical when it analyzes one of the critical areas, or when its
+  question needs reasoning across 3 or more files. Each review is Critical, also for a small
+  diff: plan reviewers, every angle and delta round, and the verifier. Never a Light or Standard
+  model for a review. In the dispatch message, write one line for each child: its tier and the
+  reason. Codex children keep the model from `parallel.reviewers`.
 - **How.** In T3 Code, a child of the other provider (`parallel.reviewers` in the config names
   it for your host), or one that needs a cancel, goes through `delegate_task` (`mode: "async"`,
   `isolation: "shared"`). Same-provider children are native calls in one message (Claude

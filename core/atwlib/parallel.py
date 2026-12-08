@@ -52,3 +52,23 @@ def set_run(root: Path, run: dict, on: bool) -> None:
 
 def angles(cfg: dict) -> list[str]:
     return list((cfg.get("parallel") or {}).get("angles") or ["correctness", "intent", "integration"])
+
+
+TIER_USE = {
+    "light": "gets or finds data, and the author judges it",
+    "standard": "reads and explains code, and the author decides",
+    "critical": "gives a verdict that controls a gate, or analyzes a critical area",
+}
+
+
+def tier_lines(cfg: dict) -> list[str]:
+    """The model table for Claude children, one line per tier, then the critical areas."""
+    par = cfg.get("parallel") or {}
+    tiers = par.get("tiers") or {}
+    lines = []
+    for name, use in TIER_USE.items():
+        t = tiers.get(name) or {}
+        lines.append(f"{name:<9} Agent model={t.get('agent', '?')}  delegate_task model={t.get('delegate', '?')}"
+                     f"  - {use}")
+    lines.append("critical areas: " + "; ".join(par.get("critical_areas") or []))
+    return lines
