@@ -4,8 +4,14 @@ The reviewer must not inherit the author's reasoning. A packet carries only:
   - the diff since the run's baseline (as a patch file),
   - the ticket's requirements (the ticket file, verbatim),
   - the settled decisions (what is closed and why the human chose it),
-  - on round 2+, the previous report's open items (delta mode).
-It never carries the plan, the author's notes, or a claim that tests pass.
+  - on round 2+, the previous report's open items (delta mode),
+  - in a discuss round, one `fixed:` or `disputed:` answer line per open item.
+It never carries the plan, other author notes, or a claim that tests pass.
+
+Discuss mode: when a delta reviewer tags an item `(repeat)` (still open after
+a fix), the author answers each open item and a new reviewer replies per item,
+`- [x] ... resolved` or `- [ ] ... not resolved: <reason>`. The reply is the
+next numbered report, so `accept_review` reads it like any other.
 
 Each packet is bound to the diff's hash. A report is accepted only for a
 packet whose diff still matches the working tree, so any edit after the
@@ -176,9 +182,45 @@ def _pending_roster(run: dict) -> dict | None:
     return None
 
 
-def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False) -> dict:
+DISCUSS_ASK_AFTER = 5
+_ANSWER = re.compile(r"^\s*(?:[-*]\s*)?((?:fixed|disputed):\s*\S.*?)\s*$", re.MULTILINE)
+
+
+def _open_items(rnd: dict) -> list[str]:
+    """Open items of a round: its own, or every angle's for an angle round."""
+    if rnd.get("roster"):
+        return [i for e in rnd["roster"] for i in e.get("open_items") or []]
+    return rnd.get("open_items") or []
+
+
+def _last_answered(rounds: list[dict]) -> dict | None:
+    """The last round a reviewer answered; a round whose child failed has no report to build on."""
+    return next((r for r in reversed(rounds) if r.get("reviewer")), rounds[-1] if rounds else None)
+
+
+def _discuss_answers(run: dict, answers_file: Path) -> list[tuple[str, str]]:
+    prev = _last_answered(run.get("review_rounds") or [])
+    items = _open_items(prev) if prev else []
+    if not items:
+        raise state.RunError("discuss mode needs an earlier review round with an open item - accept its "
+                             "report first (atw accept-review --report <path>)")
+    if not answers_file.is_file():
+        raise state.RunError(f"answers file not found: {answers_file}")
+    answers = _ANSWER.findall(answers_file.read_text(encoding="utf-8", errors="replace"))
+    if len(answers) != len(items):
+        raise state.RunError(
+            f"the answers file needs one `fixed:` or `disputed:` line per open item, in this order "
+            f"({len(answers)} found, {len(items)} open):\n  " + "\n  ".join(items))
+    return list(zip(items, answers))
+
+
+def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False,
+                  discuss_file: Path | None = None) -> dict:
     if run.get("kind") != "code":
         raise state.RunError("a clean-room review applies to code runs only")
+    if discuss_file is not None and whole:
+        raise state.RunError("--discuss and --whole do not go together: a discuss round is a delta round")
+    pairs = _discuss_answers(run, discuss_file) if discuss_file is not None else None
     _require_gates_before_review(root, cfg, run, "review")
     from . import parallel
     rounds = run.setdefault("review_rounds", [])
@@ -201,14 +243,28 @@ def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False) -> dict
 
     delta = ""
     if rounds:
-        prev = rounds[-1]
-        prev_open = prev.get("open_items") or []
+        prev = _last_answered(rounds)
+        prev_open = _open_items(prev)
         delta = (
             "\n## Delta mode (round {n})\n\n"
             "Review ONLY: (1) whether each open item below is resolved, and (2) the lines that changed "
-            "since the previous round (compare with `{prev_patch}`).\n\nOpen items from round {p}:\n{items}\n"
+            "since the previous round (compare with `{prev_patch}`). When an item is still open after the "
+            "fix, write it again with `(repeat)` after its location.\n\nOpen items from round {p}:\n{items}\n"
         ).format(n=n, p=prev["round"], prev_patch=util.rel(root, d / f"review-{prev['round']}.diff.patch"),
                  items="\n".join(f"- {i}" for i in prev_open) or "- (none recorded)")
+    if pairs is not None:
+        answers_path = d / f"review-{n}.discuss.md"
+        answers_path.write_text("".join(f"- {item}\n  {answer}\n" for item, answer in pairs),
+                                encoding="utf-8", newline="\n")
+        delta += (
+            "\n## Discuss round\n\n"
+            "The author answered each open item above in `{path}`, with `fixed: <how>` or "
+            "`disputed: <why>`. For each item, decide from the code and the answer: `resolved` or "
+            "`not resolved: <reason>`. A dispute is resolved when the answer shows that the finding does "
+            "not hold. In the report, write a resolved item as `- [x] ... resolved` and an open item as "
+            "`- [ ] ... not resolved: <reason>`, under its own heading. Also check the lines that changed "
+            "since the previous round, and add any new Critical or Warning item as open.\n"
+        ).format(path=util.rel(root, answers_path))
 
     if angles:
         return _angle_roster(root, cfg, run, n, d, patch_path, sha, angles)
@@ -252,10 +308,12 @@ finding as a `- [ ]` checkbox.
 """
     packet_path.write_text(body, encoding="utf-8", newline="\n")
     rounds.append({"round": n, "packet_id": packet_id, "diff_sha": sha, "created_at": util.now_iso(),
-                   "packet": util.rel(root, packet_path), "report": util.rel(root, report_path)})
+                   "packet": util.rel(root, packet_path), "report": util.rel(root, report_path),
+                   **({"discuss": True} if pairs is not None else {})})
     state.save(root, run)
     return {"round": n, "packet_id": packet_id, "packet": util.rel(root, packet_path),
-            "report": util.rel(root, report_path), "patch": util.rel(root, patch_path), "diff_sha": sha}
+            "report": util.rel(root, report_path), "patch": util.rel(root, patch_path), "diff_sha": sha,
+            **({"discuss": pairs} if pairs is not None else {})}
 
 
 def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
@@ -281,7 +339,7 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
     if rnd["diff_sha"] != gates.diff_sha(root, cfg, run):
         raise state.RunError("the diff changed after this packet was made - run `atw review-packet` again")
     open_items = [f"Critical: {i}" for i in parsed["critical_open"]] + [f"Warning: {i}" for i in parsed["warning_open"]]
-    rnd["open_items"] = open_items
+    (angle[1] if angle else rnd)["open_items"] = open_items
     rnd["reviewer"] = reviewer
     evidence = {"report": util.rel(root, report_path), "packet_id": pid, "round": rnd["round"],
                 "reviewer": reviewer, "diff_sha": rnd["diff_sha"], "nit_open": len(parsed["nit_open"])}
@@ -292,8 +350,7 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
                                                 "reason": f"{len(open_items)} open blocking item(s)",
                                                 "evidence": evidence}
         state.save(root, run)
-        raise state.RunError("review has open blocking items - fix them, then make a new packet:\n  "
-                             + "\n  ".join(open_items))
+        raise state.RunError(_next_after_open(run, rnd, open_items))
     if angle:
         entry = angle[1]
         entry["accepted"] = {"reviewer": reviewer, "report": util.rel(root, report_path), "ts": util.now_iso(),
@@ -312,6 +369,32 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
                                             "reason": reason, "evidence": evidence}
     state.save(root, run)
     return {"reason": reason, **evidence}
+
+
+def _next_after_open(run: dict, rnd: dict, open_items: list[str]) -> str:
+    """The next step after a report with open items: a fix, a discuss round, or the user."""
+    items = "\n  " + "\n  ".join(open_items)
+    # Only discuss rounds that a reviewer answered count; a failed child is not a round.
+    discussed = sum(1 for r in run.get("review_rounds") or [] if r.get("discuss") and r.get("reviewer"))
+    if discussed >= DISCUSS_ASK_AFTER:
+        return (f"review has open blocking items after {discussed} discuss rounds - report them, and ask the "
+                f"user how to continue:{items}")
+    if rnd.get("discuss") or any("(repeat)" in i for i in open_items):
+        return ("review has open blocking items, and an item came back after a fix - discuss mode: fix what "
+                "you can, write one `fixed: <how>` or `disputed: <why>` line per open item (in this order) to "
+                f"a file under .atw/tmp/, then: atw review-packet --discuss <file> (discuss rounds so far: "
+                f"{discussed} of {DISCUSS_ASK_AFTER}):{items}")
+    return f"review has open blocking items - fix them, then make a new packet:{items}"
+
+
+def audit_next(run: dict) -> str | None:
+    """For `status` and the Stop hook: the next step after the last answered round failed."""
+    if ((run.get("gates") or {}).get("audit") or {}).get("state") != "failed":
+        return None
+    rounds = run.get("review_rounds") or []
+    rnd = rounds[-1] if rounds else None
+    items = _open_items(rnd) if rnd and rnd.get("reviewer") else []
+    return _next_after_open(run, rnd, items) if items else None
 
 
 def _angle_roster(root: Path, cfg: dict, run: dict, n: int, d: Path, patch_path: Path, sha: str,

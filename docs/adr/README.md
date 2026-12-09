@@ -25,3 +25,4 @@ Settled on 2026-10-04 unless noted. To change one, open a pull request with a ne
 | [0019](0019-realistic-verification-gate.md) | Big code changes are run for real, next to the review (2026-11-27) |
 | [0020](0020-worktree-home-and-user-hooks.md) | One ATW home per repository, user-level hooks, copies in worktrees (2026-12-04) |
 | [0021](0021-parallel-mode.md) | Parallel mode: plan review by the other provider, angle review round (2026-12-04) |
+| [0022](0022-review-discuss-mode.md) | A finding that comes back after a fix is discussed, not capped (2026-12-09) |

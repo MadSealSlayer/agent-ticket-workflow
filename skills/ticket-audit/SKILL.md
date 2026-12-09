@@ -35,7 +35,17 @@ raise it as a finding, even if you would have decided differently.
 
 **Delta mode (round 2+):** if the packet has a "Delta mode" section, review only (a) whether
 each listed open item is resolved, cleanly, and (b) the lines that changed since the previous
-round's patch. Do not re-review the whole diff.
+round's patch. Do not re-review the whole diff. When a listed item is still open after the fix,
+write it again with `(repeat)` after its location, so the author can see that the loop does not
+converge.
+
+**Discuss round:** if the packet has a "Discuss round" section, the author answered each open
+item with `fixed: <how>` or `disputed: <why>` in the answers file it names. Read that file with
+the open items. For each item, decide `resolved` or `not resolved: <reason>`, from the code and
+the answer. A dispute is resolved when the answer shows that the finding does not hold. In the
+report, a resolved item is `- [x]` with the word `resolved`, and an open item stays `- [ ]` with
+`not resolved: <reason>`, under its own heading. Also check the lines changed since the previous
+round, as in delta mode, and add any new Critical or Warning item as open.
 
 **Angle mode (parallel round 1):** if the packet header has an `angle:` line, other reviewers
 cover the other angles of the same patch at the same time. Do only the checks of step 1 that

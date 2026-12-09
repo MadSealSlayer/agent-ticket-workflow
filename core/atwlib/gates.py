@@ -486,8 +486,14 @@ T3_PLAN_STEPS = ("Write the plan to a file under .atw/tmp/, show it to the user 
                  "proposal; only its Approve approves. Then: atw plan --files \"a,b\"")
 
 
-def fix_hint(name: str) -> str:
-    """The next step for an unmet gate; in T3 Code the plan route has no plan mode."""
+def fix_hint(name: str, run: dict | None = None) -> str:
+    """The next step for an unmet gate; in T3 Code the plan route has no plan mode. After a
+    failed review round, the audit hint comes from that round (fix, discuss mode, or the user)."""
+    if name == "audit" and run is not None:
+        from . import packets  # packets imports gates
+        nxt = packets.audit_next(run)
+        if nxt:
+            return nxt
     if name in ("plan", "plan-proposed") and util.in_t3():
         return ("the Plan question was asked but not answered with Approve yet - " if name == "plan-proposed"
                 else "do not call EnterPlanMode in T3 Code. ") + T3_PLAN_STEPS
