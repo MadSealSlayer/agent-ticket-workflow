@@ -81,7 +81,7 @@ def stop(raw: str) -> tuple[int, str]:
         key = state.planmode_key(root, payload.get("session_id")) if "plan" in missing else None
         proposed = bool(key) and state.pending_proposal(root, key, run) is not None
         for name in missing:
-            hint = gates.fix_hint("plan-proposed" if name == "plan" and proposed else name)
+            hint = gates.fix_hint("plan-proposed" if name == "plan" and proposed else name, run)
             if name in gates.CACHED:
                 hint = f"{hint} --run {ref}"
             lines.append(f"  - {name}: {report[name]['reason']}" + (f"  ->  {hint}" if hint else ""))

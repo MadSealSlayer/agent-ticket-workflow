@@ -20,7 +20,7 @@ flowchart TD
     impl --> gates["fresh gates<br/>tests · lint · deps"]
     gates --> review["clean-room review<br/>round 1 from several angles"]
     gates --> verify["realistic check<br/><i>big changes only</i>"]
-    review -- "open Critical or Warning" --> impl
+    review -- "open Critical or Warning<br/>discuss mode when one comes back" --> impl
     verify -- "failed" --> impl
     review -- "clean" --> close
     verify -- "passed" --> close
@@ -59,8 +59,8 @@ Read [docs/workflow.md](docs/workflow.md) for the reasoning behind it.
     (ExitPlanMode is captured there), and the review can run on another model (`audit.route`).
   - Codex and other agents: an `AGENTS.md` block. The agent runs `atw status` before it ends a
     turn.
-- **Parallel mode** (on by default, `atw parallel on|off`). Read-only work fans out to several
-  agents at once. A code plan gets a review by the other provider (Codex for Claude, Claude for
+- **Parallel mode** (on by default, `atw parallel on|off`). Read-only work can fan out to
+  several agents at once, when a few direct reads cannot answer a question. A code plan gets a review by the other provider (Codex for Claude, Claude for
   Codex) before you see it, and review round 1 runs from several angles at once (correctness,
   intent, integration). Each Claude child gets a model by its task: light (Haiku) to get data,
   standard (Sonnet) to explain code, critical (Opus) for a review or a critical area. This keeps
@@ -149,6 +149,18 @@ Other commands you may need:
 | `atw doctor` | Check the install, hooks, config and worktrees |
 
 ## What's new
+
+### 0.6.0
+
+- Review discuss mode. When a finding comes back after a fix, the agent answers each open item
+  (`fixed:` or `disputed:`, `atw review-packet --discuss <file>`), and a new reviewer replies per
+  item. The user is asked only after 5 discuss rounds with items still open.
+- The next review round runs at once after a fix, without a question to the user.
+- Fan-out is a permission: explorers and investigators run only when a few direct reads cannot
+  answer the question.
+- One simplify pass per ticket, before review round 1, and none before the commit.
+- A delta round now lists the open items of every angle after an angle round. It builds on the
+  last round that a reviewer answered, not on a round whose child failed.
 
 ### 0.5.0
 

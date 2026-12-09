@@ -2,7 +2,8 @@
 
 When on, a code plan gets a review by the other provider before it is
 approved, the first review round runs from several angles at once, and the
-skills dispatch read-only explorers and investigators in parallel. Off is the
+skills may dispatch read-only explorers and investigators in parallel, when
+a few direct reads cannot answer the question. Off is the
 0.3.x flow. The switch is read at every gate and dispatch point, never cached:
 
   - `parallel.default` in the config ("on" unless a project says otherwise);

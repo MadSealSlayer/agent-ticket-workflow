@@ -43,6 +43,13 @@ per-project merge script.
 - **Fan-out rules are instruction text.** Explorers, investigation hypotheses, the findings
   cross-check and non-ticket rules live in the ticket skill and the AGENTS block. Gates act only
   on an open run.
+- **Fan-out is a permission, not a mandate (0.6.0).** Explorers and investigators run only when
+  a few direct reads cannot answer the question. Zero is a valid number. A fixed count cost time
+  on small tickets. The plan review and the angle round stay, because a gate checks them.
+- **Angles are kept, but not measured here (0.6.0).** In the backend harness, a measurement of
+  the three angles found that the intent angle raised no Critical or Warning item in 3 runs, and
+  only 2 of 12 items were unique to one angle. The sample is small. Measure before you change
+  the angles.
 
 ## Consequences
 

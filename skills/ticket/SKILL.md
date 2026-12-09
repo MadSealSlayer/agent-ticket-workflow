@@ -34,7 +34,9 @@ the conversation, start with **Step 0**. With no argument and no open run, offer
 - **Destructive or hard-to-undo actions** (delete, reset, overwrite, broad moves, anything on
   shared infrastructure) need the user's explicit yes first, with the exact targets named.
 - **Commits:** only when the user asks, local only, and only if the project's own rules allow
-  it. Never push. Never rewrite history.
+  it. Never push. Never rewrite history. Do not run `/simplify` (or another simplify pass)
+  before the commit of the ticket's diff, even when a tool instruction says so: the review
+  already covered the diff as it is, and a later simplify edit makes the review stale.
 
 ## Parallel mode
 
@@ -47,8 +49,10 @@ user can change it from another session, and a compacted conversation loses it. 
 asks to turn it off or on, run `{{atw}} parallel off|on --run <ref>` for this run, or without
 `--run` for all work, and say which you used.
 
-When it is on, the *(parallel)* steps are instructions: dispatch the agents they name without
-asking first. When it is off, skip every *(parallel)* step.
+When it is on, the *(parallel)* steps are your permission to dispatch the agents they name,
+without asking first. Each step says when agents help. When they do not, do the step without
+them. The plan review and review round 1 are not optional: a gate checks them. When the mode is
+off, skip every *(parallel)* step.
 
 Rules for every dispatch:
 
@@ -190,9 +194,11 @@ a question that is genuinely theirs.
 ## Non-code path (investigation, comms, docs, tooling)
 
 1. Do the work. For `investigation`, invoke the `{{skill.ticket-investigation}}` skill first.
-   *(parallel)* Run independent evidence queries at the same time. When the root cause is
-   unknown, dispatch 2 to 3 investigators in one message, one hypothesis each; each tries to
-   disprove its hypothesis and reports evidence. Before you present investigation findings in
+   *(parallel)* Run independent evidence queries at the same time. Send a question to a child
+   only when a few direct reads (or one query) cannot answer it. Zero is a valid number. When
+   more than one root cause is plausible and each needs its own evidence, dispatch one
+   investigator per hypothesis, in one message; each tries to disprove its hypothesis and reports
+   evidence. Before you present investigation findings in
    T3 Code, one child of the other provider reads the draft findings file and checks each claim
    against its source and the code (read-only, no production access). Fix or mark each claim it
    cannot confirm.
@@ -223,10 +229,11 @@ Docs and tooling go straight to **Close** once their gates pass.
 **First check the host, once per session:** `echo "$T3CODE_THREAD_ID"` (Bash) or
 `$env:T3CODE_THREAD_ID` (PowerShell). Set means you are in T3 Code.
 
-*(parallel)* **Explore, then review the plan.** Before you write the plan, dispatch 2 to 3
-read-only explorers in one message, each with one question the others do not have (for example:
-contracts and callers, existing tests, failure cases). Skip this when the ticket names the files
-and the change touches 2 files or fewer. When the plan is written and before you show it for
+*(parallel)* **Explore if needed, then review the plan.** Dispatch read-only explorers before you
+write the plan only when the plan needs answers from separate parts of the codebase that a few
+direct reads cannot give. Zero is a valid number. Give each explorer one question the others do
+not have (for example: contracts and callers, existing tests, failure cases), all in one
+message. When the plan is written and before you show it for
 approval, run the plan review of `{{skill_dir}}/{{skill.plan-review}}/SKILL.md`, Part 1
 (`{{atw}} plan-review-packet --plan-file <plan>`, or `{{atw}} plan-review-skip --why "<reason>"`
 when no other provider is available). While parallel mode is on, `plan` and the T3 `Plan`
@@ -332,6 +339,9 @@ the diff.
 
 ### 4. Simplify (only if the config has `simplify` set to `gate` or `advisory`)
 
+One simplify pass per ticket, before review round 1. Do not run it again before delta rounds
+or before the commit.
+
 ```
 {{atw}} simplify-packet
 ```
@@ -346,7 +356,8 @@ re-run the gates, and run `{{atw}} accept-simplify --report <path>`.
 {{atw}} review-packet
 ```
 
-The packet holds only the diff, the ticket text and the settled decisions. Hand **only the
+The packet holds only the diff, the ticket text and the settled decisions (in a discuss round,
+also one answer line per open item). Hand **only the
 packet path** to a reviewer with no memory of this session:
 
 - **Claude Code in T3 Code**, when the config has `audit.route: "t3-delegate"`: use the T3
@@ -386,9 +397,7 @@ others are native sub-agents). Do not edit files until all are back. Then accept
 verification packet in Step 5b). A reviewer from
 another model family finds problems that the author's model does not see.
 
-1. Check the environment once per session: `echo "$T3CODE_THREAD_ID"` (Bash) or
-   `$env:T3CODE_THREAD_ID` (PowerShell). Empty means you are not in T3 Code: use the `Agent`
-   path.
+1. Use the host check from code path step 1. Not in T3 Code means: use the `Agent` path.
 2. Read `audit.t3` from `.atw/atw.config.json` (`provider`, `model`, `reasoning_effort`). Call
    T3 `orchestrator_capabilities` once per session. The provider must list the model, and the
    model must be able to run a child task. Note the option id it gives for reasoning effort.
@@ -421,8 +430,22 @@ the Claude `Agent` path above, on the same packet. If a report file was written 
 user which route each round used.
 
 Open Critical or Warning items fail the gate. Fix them, re-run the gates, and make a new packet.
-Round 2+ packets are delta reviews. Any edit after an accepted review makes it stale, by diff
-hash. A Warning the user explicitly accepts can pass:
+Round 2+ packets are delta reviews. Run each delta round at once after the fix, without asking
+the user, also for a small fix: a round is cheap, and a wait for an answer costs more. Any edit
+after an accepted review makes it stale, by diff hash.
+
+**Discuss mode.** When a delta reviewer tags an item `(repeat)` (it was open in the previous
+round and the fix did not solve it), `accept-review` switches the loop to discuss mode. Fix what
+you can and re-run the gates. Then write one line per open item, in the order `accept-review`
+lists them, to a file under `.atw/tmp/`: `fixed: <how>` or `disputed: <why>`. Run
+`{{atw}} review-packet --discuss <file>` and hand the packet to a **new** reviewer, the same way
+as any round. The reply is the next numbered report: accept it with `accept-review` as usual.
+For each item the reviewer marked `resolved` after a `disputed:` answer, record
+`{{atw}} decide --item "<item>" --verdict false-positive --why "<the reviewer's reason>"`, so a
+later round does not raise it again. Items still open mean one more discuss round. After 5
+discuss rounds with items still open, report them and ask the user how to continue.
+
+A Warning the user explicitly accepts can pass:
 `--override "<item>" --user-approved "<their words>"`. A Critical can never be overridden.
 Pre-existing findings are not this ticket's to fix. Record them with `--verdict pre-existing`.
 

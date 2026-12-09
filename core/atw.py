@@ -174,9 +174,10 @@ def cmd_start(root: Path, cfg: dict, args) -> int:
                 "then: atw plan --files \"...\" --plan-file <path> --approval \"<the user's words>\"")
         from atwlib import parallel
         if parallel.is_on(root, cfg, run):
-            out("PARALLEL MODE is on: dispatch the read-only explorers before you write the plan, and run the plan "
-                "review (atw plan-review-packet --plan-file <plan>, or atw plan-review-skip --why \"...\") before you "
-                "show the plan for approval. See the ticket skill's parallel steps.")
+            out("PARALLEL MODE is on: before the plan, read-only explorers only when a few direct reads cannot "
+                "answer what the plan needs (zero is a valid number). Before you show the plan for approval, run "
+                "the plan review (atw plan-review-packet --plan-file <plan>, or atw plan-review-skip --why \"...\"). "
+                "See the ticket skill's parallel steps.")
     else:
         folder = (cfg.get("placement") or {}).get(run["kind"])
         named = " (put the ticket id in the file name)" if run["kind"] in ("investigation", "comms") else ""
@@ -336,7 +337,8 @@ def cmd_decide(root: Path, cfg: dict, args) -> int:
 
 def cmd_review_packet(root: Path, cfg: dict, args) -> int:
     run, root = _select(root, args)
-    info = packets.review_packet(root, cfg, run, whole=args.whole)
+    info = packets.review_packet(root, cfg, run, whole=args.whole,
+                                 discuss_file=_given_path(root, args.discuss) if args.discuss else None)
     if info.get("angles"):
         out(f"{_ref(run)}: review round {info['round']} - parallel mode, {len(info['angles'])} angle packets on "
             f"one patch ({info['patch']})")
@@ -354,6 +356,11 @@ def cmd_review_packet(root: Path, cfg: dict, args) -> int:
     out(f"  packet: {info['packet']}")
     out(f"  patch:  {info['patch']}")
     out(f"  report: {info['report']}  (the reviewer writes this)")
+    if info.get("discuss"):
+        out("  discuss round - check that each answer belongs to its item:")
+        for item, answer in info["discuss"]:
+            out(f"    {item}")
+            out(f"      {answer}")
     out("NEXT: hand ONLY the packet path to a FRESH agent with no memory of this session (a subagent with "
         "no conversation context, or a new session). It follows the ticket-audit skill. Then: "
         f"atw accept-review --report {info['report']}")
@@ -468,7 +475,7 @@ def cmd_status(root: Path, cfg: dict, args) -> int:
         out(f"  proof set: {', '.join(run['proof_ids'])}")
     _print_report(report)
     for name in missing:
-        out(f"  -> {name}: {gates.fix_hint(name)}")
+        out(f"  -> {name}: {gates.fix_hint(name, run)}")
     out("ALL GATES MET - ready for atw close" if not missing else f"UNMET: {', '.join(missing)}")
     return 0 if not missing else 1
 
@@ -692,6 +699,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("review-packet", cmd_review_packet, help="write a clean-room review packet (code)")
     s.add_argument("--whole", action="store_true",
                    help="one whole-diff packet; replaces a pending angle round")
+    s.add_argument("--discuss", metavar="ANSWERS",
+                   help="a discuss round: one fixed:/disputed: line per open item of the last round")
     s = add("accept-review", cmd_accept_review, help="accept a review report")
     s.add_argument("--report")
     s.add_argument("--missing", help="an angle of the pending round that has no report (Claude route)")

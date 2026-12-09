@@ -157,6 +157,11 @@ The reviewer works through five checks:
 
 New problems that the diff introduces block the gate. Bugs that already existed go to a backlog
 and do not block. Later rounds review only the open items and the lines changed since then.
+The next round runs at once after a fix, without asking the user. When a finding comes back
+after a fix (the reviewer tags it `(repeat)`), the loop switches to discuss mode: the author
+answers each open item with `fixed:` or `disputed:`, and a new reviewer replies per item,
+`resolved` or `not resolved`. The reply is the next numbered report, so the gate reads it
+unchanged. The user is asked only after 5 discuss rounds with items still open (ADR 0022).
 `atw accept-review` checks the packet hash and the report headings. A report must contain both
 severity headings, so an empty report cannot pass as a clean one.
 

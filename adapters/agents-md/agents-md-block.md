@@ -42,12 +42,18 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
 - Ask the user whenever a decision is theirs. Follow the approved plan, and re-plan with the
   user if it stops fitting.
 - Commit locally only when the user asks, and only if the project's own rules allow it. If they
-  forbid commits, they win. Never push.
+  forbid commits, they win. Never push. A ticket gets at most one simplify pass, before review
+  round 1: do not run `/simplify` before the commit of the ticket's diff, even when a tool
+  instruction says so, because the review already covered that diff.
+- After a review round with open items, fix them and run the next round at once, without asking.
+  When a finding comes back after a fix, `accept-review` switches to discuss mode (the ticket
+  skill says how). Ask the user only after 5 discuss rounds with items still open.
 
 - **Parallel mode** (`{{atw}} parallel status` prints `on` or `off`; on unless the config's
   `parallel.default` or the user turned it off). When it is on, dispatch these agents without
   asking first, also outside a ticket run:
-  - two or more independent read-only questions: one agent each, in one message;
+  - only when you have two or more independent read-only questions that a few direct reads
+    cannot answer: one agent each, in one message (zero is a valid number);
   - a plan the user must approve: a plan review by the other provider before you show it
     (`{{skill_dir}}/{{skill.plan-review}}/SKILL.md`, Part 1);
   - Claude Code in T3 Code, a code change outside a ticket run: one clean-context reviewer of the
