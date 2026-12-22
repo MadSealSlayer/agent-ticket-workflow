@@ -85,7 +85,7 @@ class Discuss(Project):
         packet = re.search(r"packet: (\S+)", out).group(1)
         self.assertIn("wrong sign", (self.root / packet).read_text(encoding="utf-8"))
         err = self.refused("accept-review", "--run", ref, "--report",
-                           self.report(packet, open_report("`src/calc.py:5` - wrong sign - not resolved: no")),
+                           self.report(packet, open_report("D1 - `src/calc.py:5` - wrong sign - not resolved: no")),
                            contains="open blocking")
         self.assertIn("discuss rounds so far: 1 of 5", err)
 
@@ -129,8 +129,8 @@ class Discuss(Project):
         self.assertNotIn("long story", frozen)  # only one answer line per item reaches the reviewer
 
         reply = ("## Critical - blocks merge\n\n## Warning - blocks merge\n"
-                 "- [x] `src/calc.py:5` - wrong sign - resolved\n"
-                 "- [x] `src/calc.py:4` - no docstring - resolved\n\n## Nit\n")
+                 "- [x] D1 - resolved: the ticket and the code agree\n"
+                 "- [x] D2 - resolved: no docstrings in the module\n\n## Nit\n")
         self.ok("accept-review", "--run", ref, "--report", self.report(packet, reply))
         self.assertEqual(self.audit(ref), "passed")
 
@@ -141,8 +141,26 @@ class Discuss(Project):
         packet = self.packet("--run", ref, "--discuss", ".atw/tmp/answers.md")  # src/calc.py is unchanged
         self.assertNotEqual(self.audit(ref), "passed")  # the author's answer closes nothing
         reply = ("## Critical - blocks merge\n\n## Warning - blocks merge\n"
-                 "- [x] `src/calc.py:5` - wrong sign - resolved\n\n## Nit\n")
+                 "- [x] D1 - resolved: the ticket and the code agree\n\n## Nit\n")
         self.ok("accept-review", "--run", ref, "--report", self.report(packet, reply))
+        self.assertEqual(self.audit(ref), "passed")
+
+    def test_a_discuss_reply_must_answer_every_item(self):
+        ref = self.ready()
+        self.fail_round(ref, "`src/calc.py:5` - wrong sign", "`src/calc.py:4` - no docstring")
+        self.write(".atw/tmp/answers.md", "disputed: the ticket asks for b - a\ndisputed: no docstrings here\n")
+        packet = self.packet("--run", ref, "--discuss", ".atw/tmp/answers.md")
+        head = "## Critical - blocks merge\n\n## Warning - blocks merge\n"
+        first = "- [x] D1 - resolved: the ticket asks for it\n"
+        for body in (CLEAN,                                                         # silence on both
+                     head + first + "\n## Nit\n",                                   # silence on D2
+                     head + first + "- [x] D2 - resolved\n\n## Nit\n",              # no reason
+                     head + first + "- [x] D2 - not resolved: no\n\n## Nit\n",      # ticked, but not resolved
+                     head + first + "\n## Nit\n- [ ] D2 - not resolved: no\n"):     # open where it cannot block
+            self.refused("accept-review", "--run", ref, "--report", self.report(packet, body), contains="D2")
+            self.assertNotEqual(self.audit(ref), "passed")
+        self.ok("accept-review", "--run", ref, "--report", self.report(
+            packet, head + first + "- [x] D2 - resolved: no docstrings here\n\n## Nit\n"))
         self.assertEqual(self.audit(ref), "passed")
 
     def test_after_five_discuss_rounds_ask_the_user(self):
@@ -150,7 +168,7 @@ class Discuss(Project):
         self.fail_round(ref, "`src/calc.py:5` - wrong sign")
         self.write(".atw/tmp/answers.md", "disputed: the ticket asks for b - a\n")
         for n in range(1, 6):
-            out = self.fail_round(ref, "`src/calc.py:5` - wrong sign - not resolved: no",
+            out = self.fail_round(ref, "D1 - `src/calc.py:5` - wrong sign - not resolved: no",
                                   packet_args=("--discuss", ".atw/tmp/answers.md"))
             if n < 5:
                 self.assertIn("review-packet --discuss", out)

@@ -392,12 +392,13 @@ others are native sub-agents). Do not edit files until all are back. Then accept
 - **Claude host:** the gate passes when every angle is accepted, or when at least two are and
   each missing one is recorded: `{{atw}} accept-review --missing <angle> --why "<what failed>"`.
   `--missing` is refused for an angle whose report exists with an open item: a finding is never
-  dropped. With fewer than two good reports, make one whole-diff packet instead:
+  dropped. With fewer than two readable reports, make one whole-diff packet instead:
   `{{atw}} review-packet --whole` (it replaces the angle round) and dispatch one reviewer.
-- **Codex and other hosts:** every angle must be accepted. If one fails, make one whole-diff
-  packet with `{{atw}} review-packet --whole`.
+- **Codex and other hosts:** every angle must be accepted. If a reviewer returns no readable
+  report, make one whole-diff packet with `{{atw}} review-packet --whole`.
 - If parallel mode goes off while an angle round is pending, also use `review-packet --whole`.
-- Open findings block the gate as usual. Fix or dispute each one, as below, and run round 2: a
+- A report with open findings is a readable report: never use `--whole` because of its findings.
+  Open findings block the gate as usual. Fix or dispute each one, as below, and run round 2: a
   normal delta round, or a discuss round when you dispute one. Only round 1 uses angles.
 
 **T3 Code route** (Claude Code only; also for the simplify packet in Step 4 and the

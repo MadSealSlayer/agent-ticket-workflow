@@ -41,10 +41,11 @@ converge.
 
 **Discuss round:** if the packet has a "Discuss round" section, the author answered each open
 item with `fixed: <how>` or `disputed: <why>` in the answers file it names. Read that file with
-the open items. For each item, decide `resolved` or `not resolved: <reason>`, from the code and
-the answer. A dispute is resolved when the answer shows that the finding does not hold. In the
-report, a resolved item is `- [x]` with the word `resolved`, and an open item stays `- [ ]` with
-`not resolved: <reason>`, under its own heading. Also check the lines changed since the previous
+the open items. For each item, decide `resolved: <reason>` or `not resolved: <reason>`, from the
+code and the answer. A dispute is resolved when the answer shows that the finding does not hold.
+Reply to every item by its number, or the report is refused: a resolved item is
+`- [x] D1 - resolved: <reason>`, and an open item is
+`- [ ] D1 - <location and problem> - not resolved: <reason>` under its Critical or Warning heading. Also check the lines changed since the previous
 round, as in delta mode, and add any new Critical or Warning item as open.
 
 **Angle mode (parallel round 1):** if the packet header has an `angle:` line, other reviewers

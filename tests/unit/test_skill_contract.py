@@ -70,7 +70,7 @@ class DiscussModeContract(unittest.TestCase):
     def test_audit_skill(self):
         text = flat(AUDIT)
         self.assertIn("(repeat)", text)
-        for needle in ("**Discuss round:**", "`resolved`", "`not resolved: <reason>`", "changed since"):
+        for needle in ("**Discuss round:**", "`resolved: <reason>`", "`not resolved: <reason>`", "changed since"):
             self.assertIn(needle, text, needle)
 
     def test_ticket_skill_review_step(self):

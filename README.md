@@ -159,7 +159,8 @@ Other commands you may need:
   `parallel.tiers` and `parallel.reviewers`.
 - A wrong review finding is disputed from round 1. The agent checks each finding against the code,
   fixes the correct ones, and answers a wrong one with `disputed: <why>` instead of a code change. The
-  gate stays unmet until a reviewer marks the item resolved.
+  gate stays unmet until a reviewer marks the item resolved. `accept-review` refuses a discuss reply
+  that leaves out an item or gives no reason for `resolved`.
 
 ### 0.6.0
 

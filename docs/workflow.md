@@ -162,8 +162,8 @@ code change: the author disputes it, from the first round on.
 The next round runs at once, without asking the user. When the author disputes a finding, or when
 one comes back after a fix (the reviewer tags it `(repeat)`), the loop is in discuss mode: the
 author answers each open item with `fixed:` or `disputed:`, and a new reviewer replies per item,
-`resolved` or `not resolved`. The reply is the next numbered report, so the gate reads it
-unchanged, and it stays unmet until a reviewer marks the item resolved. The user is asked only
+`resolved` or `not resolved`, with a reason. `accept-review` refuses a reply that leaves out an
+item, so the gate stays unmet until a reviewer marks each item resolved. The user is asked only
 after 5 discuss rounds with items still open (ADR 0022).
 `atw accept-review` checks the packet hash and the report headings. A report must contain both
 severity headings, so an empty report cannot pass as a clean one.
