@@ -185,7 +185,7 @@ def _pending_roster(run: dict) -> dict | None:
 
 DISCUSS_ASK_AFTER = 5
 _REPLY = re.compile(r"^\s*-\s*\[([xX\s])\]\s*`?D(\d+)\b(.*)$", re.MULTILINE)
-_RESOLVED = re.compile(r"(?<!not )\bresolved:\s*\S", re.IGNORECASE)
+_RESOLVED = re.compile(r"`?\s*[-:]\s*`?resolved:\s*\S", re.IGNORECASE)
 _LABEL = re.compile(r"^((?:Critical|Warning): )D\d+\s*[-:]\s*")
 _ANSWER = re.compile(r"^\s*(?:[-*]\s*)?((?:fixed|disputed):\s*\S.*?)\s*$", re.MULTILINE)
 
@@ -221,7 +221,7 @@ def _discuss_answers(run: dict, answers_file: Path) -> list[tuple[str, str]]:
 
 def _unanswered(text: str, parsed: dict, count: int) -> list[str]:
     """Items of a discuss round with no usable reply: resolved with a reason, or open where it blocks."""
-    replied = {int(n) for mark, n, rest in _REPLY.findall(text) if mark in "xX" and _RESOLVED.search(rest)}
+    replied = {int(n) for mark, n, rest in _REPLY.findall(text) if mark in "xX" and _RESOLVED.match(rest)}
     for item in parsed["critical_open"] + parsed["warning_open"]:
         m = re.match(r"`?D(\d+)\b", item)
         if m:
@@ -356,6 +356,9 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
                              "an unreadable report is never treated as clean")
     if rnd["diff_sha"] != gates.diff_sha(root, cfg, run):
         raise state.RunError("the diff changed after this packet was made - run `atw review-packet` again")
+    if rnd.get("discuss") and not rnd.get("discuss_items"):
+        raise state.RunError("this discuss packet has no numbered items (an earlier version made it) - run "
+                             "`atw review-packet --discuss <file>` again")
     unanswered = _unanswered(text, parsed, rnd.get("discuss_items") or 0)
     if unanswered:
         raise state.RunError(

@@ -397,7 +397,10 @@ others are native sub-agents). Do not edit files until all are back. Then accept
 - **Codex and other hosts:** every angle must be accepted. If a reviewer returns no readable
   report, make one whole-diff packet with `{{atw}} review-packet --whole`.
 - If parallel mode goes off while an angle round is pending, also use `review-packet --whole`.
-- A report with open findings is a readable report: never use `--whole` because of its findings.
+- A report with open findings is a readable report. When any returned report has one, do not use
+  `--whole`, on any host and also when parallel mode goes off: give the packet of each angle with no
+  readable report to a new reviewer first (the diff did not change, so the packet is still valid).
+  When that fails too, tell the user which angle has no review and ask how to continue.
   Open findings block the gate as usual. Fix or dispute each one, as below, and run round 2: a
   normal delta round, or a discuss round when you dispute one. Only round 1 uses angles.
 

@@ -83,6 +83,7 @@ class DiscussModeContract(unittest.TestCase):
     def test_a_wrong_finding_is_disputed_from_round_1_and_a_reviewer_closes_it(self):
         review = flat(section(TICKET, "### 5. Clean-room review"))
         self.assertIn("when you dispute an item of any round", review)
+        self.assertIn("When any returned report has one, do not use `--whole`", review)
         self.assertIn("Only after the reviewer marked a disputed item `resolved`, record", review)
         for name, text in (("review step", review), ("AGENTS block", flat(AGENTS))):
             self.assertIn("do not change the code for it", text, name)

@@ -156,12 +156,26 @@ class Discuss(Project):
                      head + first + "\n## Nit\n",                                   # silence on D2
                      head + first + "- [x] D2 - resolved\n\n## Nit\n",              # no reason
                      head + first + "- [x] D2 - not resolved: no\n\n## Nit\n",      # ticked, but not resolved
+                     head + first + "- [x] D2 - not yet resolved: still fails\n\n## Nit\n",
                      head + first + "\n## Nit\n- [ ] D2 - not resolved: no\n"):     # open where it cannot block
             self.refused("accept-review", "--run", ref, "--report", self.report(packet, body), contains="D2")
             self.assertNotEqual(self.audit(ref), "passed")
         self.ok("accept-review", "--run", ref, "--report", self.report(
             packet, head + first + "- [x] D2 - resolved: no docstrings here\n\n## Nit\n"))
         self.assertEqual(self.audit(ref), "passed")
+
+    def test_a_discuss_packet_without_numbered_items_is_made_again(self):
+        ref = self.ready()
+        self.fail_round(ref, "`src/calc.py:5` - wrong sign")
+        self.write(".atw/tmp/answers.md", "disputed: the ticket asks for b - a\n")
+        packet = self.packet("--run", ref, "--discuss", ".atw/tmp/answers.md")
+        path = next((self.root / ".atw/runs/T-1").glob("*/run.json"))
+        run = json.loads(path.read_text(encoding="utf-8"))
+        del run["review_rounds"][-1]["discuss_items"]  # as a packet from 0.6.0
+        path.write_text(json.dumps(run), encoding="utf-8")
+        self.refused("accept-review", "--run", ref, "--report", self.report(packet, CLEAN),
+                     contains="review-packet --discuss")
+        self.assertNotEqual(self.audit(ref), "passed")
 
     def test_after_five_discuss_rounds_ask_the_user(self):
         ref = self.ready()
