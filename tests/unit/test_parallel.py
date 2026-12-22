@@ -100,6 +100,15 @@ class ModelTiers(Project):
             out = self.ok("plan-review-packet", "--run", ref, "--plan-file", "plan.md")
             self.assertEqual("orchestrator_capabilities" in out, resolves, out)
 
+    def test_the_plan_review_packet_works_without_a_named_reviewer(self):
+        cfg = on_config()
+        cfg["parallel"]["reviewers"] = {"codex": None}
+        self.write_config(cfg)
+        self.write("plan.md", "# Plan\nAdd sub.\n")
+        ref = self.run_ref(self.ok("start", "T-1", "--kind", "code", "--scope", "isolated", "--host", "codex"))
+        self.assertIn("an agent of the other provider",
+                      self.ok("plan-review-packet", "--run", ref, "--plan-file", "plan.md"))
+
     def test_tiers_are_validated(self):
         base = config.load(self.root)
         self.assertEqual(config.validate(base), [])

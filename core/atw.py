@@ -412,7 +412,7 @@ def cmd_plan_review_packet(root: Path, cfg: dict, args) -> int:
            if reviewer else "an agent of the other provider")
     out(f"NEXT: hand ONLY the packet path to {who} with no part of this conversation (plan-review skill, "
         "Part 1). Then fix or decline each finding and show the plan with that table.")
-    hint = parallel.model_hint(reviewer.get("model"))
+    hint = parallel.model_hint((reviewer or {}).get("model"))
     if hint:
         out(f"  {hint}")
     return 0
