@@ -30,7 +30,10 @@ author decides what to change, and the user sees each finding and what was done 
    conversation. `parallel.reviewers` in `.atw/atw.config.json` names it for your host (`claude`
    or `codex`): `provider`, `model` and `options`.
    - In T3 Code: one `delegate_task` with `role: "review"`, `isolation: "shared"`,
-     `mode: "async"`, and that target.
+     `mode: "async"`, and that target. A `model` with `*` (`claude-opus-*`) is a family pattern:
+     call `orchestrator_capabilities` with `search: "<family>"` and use the listed id that matches
+     and has the highest version number, on a provider with `canRunChildTask: true`. Never take
+     the id from memory.
    - No other provider is available (outside T3 Code, or the provider is not listed): skip the
      review. A review by the same provider does not count as a plan review. In a ticket run,
      record it: `{{atw}} plan-review-skip --why "<reason>"`. Put a line

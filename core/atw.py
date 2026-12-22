@@ -402,6 +402,7 @@ def cmd_parallel(root: Path, cfg: dict, args) -> int:
 
 
 def cmd_plan_review_packet(root: Path, cfg: dict, args) -> int:
+    from atwlib import parallel
     run, root = _select(root, args)
     info = packets.plan_review_packet(root, cfg, run, _given_path(root, args.plan_file))
     reviewer = ((cfg.get("parallel") or {}).get("reviewers") or {}).get(run.get("host") or "", {})
@@ -411,6 +412,9 @@ def cmd_plan_review_packet(root: Path, cfg: dict, args) -> int:
            if reviewer else "an agent of the other provider")
     out(f"NEXT: hand ONLY the packet path to {who} with no part of this conversation (plan-review skill, "
         "Part 1). Then fix or decline each finding and show the plan with that table.")
+    hint = parallel.model_hint(reviewer.get("model"))
+    if hint:
+        out(f"  {hint}")
     return 0
 
 

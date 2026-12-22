@@ -20,7 +20,7 @@ flowchart TD
     impl --> gates["fresh gates<br/>tests · lint · deps"]
     gates --> review["clean-room review<br/>round 1 from several angles"]
     gates --> verify["realistic check<br/><i>big changes only</i>"]
-    review -- "open Critical or Warning<br/>discuss mode when one comes back" --> impl
+    review -- "open Critical or Warning<br/>discuss mode when one is disputed or comes back" --> impl
     verify -- "failed" --> impl
     review -- "clean" --> close
     verify -- "passed" --> close
@@ -64,7 +64,8 @@ Read [docs/workflow.md](docs/workflow.md) for the reasoning behind it.
   Codex) before you see it, and review round 1 runs from several angles at once (correctness,
   intent, integration). Each Claude child gets a model by its task: light (Haiku) to get data,
   standard (Sonnet) to explain code, critical (Opus) for a review or a critical area. This keeps
-  fan-out fast and cheap. `atw parallel tiers` prints the models.
+  fan-out fast and cheap. `atw parallel tiers` prints the models. In T3 Code the session takes the
+  newest listed model of the family.
 - **Worktrees.** One ATW home serves every git worktree of a repository. Parallel threads in
   their own worktrees share the config and the runs. `atw worktree sync|status|remove` manages
   them, and `remove` refuses while a run is open or work is not pushed.
@@ -149,6 +150,16 @@ Other commands you may need:
 | `atw doctor` | Check the install, hooks, config and worktrees |
 
 ## What's new
+
+### 0.6.1
+
+- No pinned Claude version. The default models for a delegated Claude child are family patterns
+  (`claude-opus-*`), and the session takes the newest id that T3 Code lists at dispatch. An existing
+  config keeps its full ids, which stay valid. To follow the newest model, replace them in
+  `parallel.tiers` and `parallel.reviewers`.
+- A wrong review finding is disputed from round 1. The agent checks each finding against the code,
+  fixes the correct ones, and answers a wrong one with `disputed: <why>` instead of a code change. The
+  gate stays unmet until a reviewer marks the item resolved.
 
 ### 0.6.0
 

@@ -1,4 +1,4 @@
-"""Review discuss mode: a finding that comes back after a fix is discussed, not re-fixed blindly."""
+"""Review discuss mode: a finding that is disputed or comes back after a fix is discussed, not re-fixed blindly."""
 from __future__ import annotations
 
 import json
@@ -50,11 +50,13 @@ class Discuss(Project):
         delta = (self.root / self.packet("--run", ref)).read_text(encoding="utf-8")
         self.assertIn("(repeat)", delta)
 
-    def test_a_plain_open_item_asks_for_a_fix(self):
+    def test_a_plain_open_item_asks_for_a_fix_or_a_dispute(self):
         ref = self.ready()
         out = self.fail_round(ref, "`src/calc.py:5` - wrong sign")
-        self.assertIn("fix them", out)
-        self.assertNotIn("--discuss", out)
+        self.assertIn("fix the correct ones", out)
+        self.assertIn("`disputed: <why>`", out)
+        self.assertIn("review-packet --discuss", out)
+        self.assertNotIn("discuss rounds so far", out)
 
     def test_a_repeat_switches_to_discuss_mode(self):
         ref = self.ready()
@@ -66,7 +68,7 @@ class Discuss(Project):
     def test_status_and_stop_hook_keep_discuss_mode(self):
         ref = self.ready()
         self.fail_round(ref, "`src/calc.py:5` - wrong sign")
-        self.assertIn("fix them", self.atw("status", "--run", ref).stdout)
+        self.assertIn("With no dispute, make a new packet", self.atw("status", "--run", ref).stdout)
         self.fail_round(ref, "`src/calc.py:5` (repeat) - wrong sign")
         self.assertIn("review-packet --discuss", self.atw("status", "--run", ref).stdout)
         from atwlib import gates  # the Stop hook's hint for the same run
@@ -132,6 +134,17 @@ class Discuss(Project):
         self.ok("accept-review", "--run", ref, "--report", self.report(packet, reply))
         self.assertEqual(self.audit(ref), "passed")
 
+    def test_a_dispute_after_round_1_needs_no_repeat_and_no_edit(self):
+        ref = self.ready()
+        self.fail_round(ref, "`src/calc.py:5` - wrong sign")
+        self.write(".atw/tmp/answers.md", "disputed: the ticket asks for b - a\n")
+        packet = self.packet("--run", ref, "--discuss", ".atw/tmp/answers.md")  # src/calc.py is unchanged
+        self.assertNotEqual(self.audit(ref), "passed")  # the author's answer closes nothing
+        reply = ("## Critical - blocks merge\n\n## Warning - blocks merge\n"
+                 "- [x] `src/calc.py:5` - wrong sign - resolved\n\n## Nit\n")
+        self.ok("accept-review", "--run", ref, "--report", self.report(packet, reply))
+        self.assertEqual(self.audit(ref), "passed")
+
     def test_after_five_discuss_rounds_ask_the_user(self):
         ref = self.ready()
         self.fail_round(ref, "`src/calc.py:5` - wrong sign")
@@ -150,7 +163,8 @@ class Discuss(Project):
 class AngleOpenItems(Project):
     config = python_config(parallel={"default": "on"})
 
-    def test_delta_after_an_angle_round_lists_every_angle_s_open_items(self):
+    def angle_round(self, *failing: str) -> str:
+        """Round 1 from three angles; the `failing` ones report one open item each."""
         ref = self.run_ref(self.ok("start", "T-1", "--kind", "code", "--scope", "isolated", "--host", "other"))
         self.ok("plan-review-skip", "--run", ref, "--why", "test")
         self.write("plan.md", "x")
@@ -167,11 +181,26 @@ class AngleOpenItems(Project):
             self.write(path, f"packet: {pid}\nreviewer: r-{pid}\n\n{body}")
             return path
 
-        self.refused("accept-review", "--run", ref, "--report",
-                     report("correctness", open_report("`src/calc.py:5` - wrong sign")), contains="open blocking")
-        self.ok("accept-review", "--run", ref, "--report", report("intent", CLEAN))
+        for angle in ("correctness", "intent", "integration"):
+            if angle in failing:
+                self.refused("accept-review", "--run", ref, "--report",
+                             report(angle, open_report(f"`src/calc.py:5` - wrong sign ({angle})")),
+                             contains="open blocking")
+            else:
+                self.ok("accept-review", "--run", ref, "--report", report(angle, CLEAN))
+        return ref
+
+    def test_delta_after_an_angle_round_lists_every_angle_s_open_items(self):
+        ref = self.angle_round("correctness")
         delta = re.search(r"packet: (\S+)", self.ok("review-packet", "--run", ref)).group(1)
         self.assertIn("wrong sign", (self.root / delta).read_text(encoding="utf-8"))
+
+    def test_a_dispute_right_after_an_angle_round_answers_every_angle_s_items(self):
+        ref = self.angle_round("correctness", "integration")
+        self.write(".atw/tmp/answers.md", "disputed: the ticket asks for b - a\ndisputed: no caller uses sub\n")
+        out = self.ok("review-packet", "--run", ref, "--discuss", ".atw/tmp/answers.md")
+        self.assertRegex(out, r"\(correctness\)\s+disputed: the ticket asks for b - a\s+"
+                              r".*\(integration\)\s+disputed: no caller uses sub")
 
 
 if __name__ == "__main__":

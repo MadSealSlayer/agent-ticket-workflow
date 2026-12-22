@@ -65,9 +65,11 @@ class ModelTiers(Project):
         lines = out.strip().splitlines()
         self.assertTrue(lines[0].startswith("light"), out)
         self.assertIn("haiku", lines[0])
-        self.assertIn("claude-haiku-5-5", lines[0])
+        self.assertIn("claude-haiku-*", lines[0])
         self.assertTrue(lines[1].startswith("standard") and "sonnet" in lines[1], out)
-        self.assertTrue(lines[2].startswith("critical") and "claude-opus-5-5" in lines[2], out)
+        self.assertTrue(lines[2].startswith("critical") and "claude-opus-*" in lines[2], out)
+        self.assertIn("orchestrator_capabilities", lines[3])  # a pattern comes with how to resolve it
+        self.assertIn("highest version number", lines[3])
         self.assertIn("critical areas: auth and permissions", out)
 
     def test_a_project_can_change_one_tier_and_the_critical_areas(self):
@@ -77,8 +79,26 @@ class ModelTiers(Project):
         self.write_config(cfg)
         lines = self.ok("parallel", "tiers").strip().splitlines()
         self.assertIn("claude-opus-5-5", lines[1])
-        self.assertIn("claude-haiku-5-5", lines[0])
+        self.assertIn("claude-haiku-*", lines[0])
         self.assertEqual(lines[-1], "critical areas: ranking")
+
+    def test_a_config_with_full_ids_stays_valid_and_gets_no_pattern_hint(self):
+        cfg = on_config()
+        cfg["parallel"]["tiers"] = {t: {"delegate": f"claude-{m}-5-5"} for t, m in
+                                    (("light", "haiku"), ("standard", "sonnet"), ("critical", "opus"))}
+        self.write_config(cfg)
+        self.assertEqual(config.validate(config.load(self.root)), [])
+        out = self.ok("parallel", "tiers")
+        self.assertIn("claude-opus-5-5", out)
+        self.assertNotIn("orchestrator_capabilities", out)
+
+    def test_the_plan_review_packet_says_how_to_resolve_a_pattern(self):
+        self.write("plan.md", "# Plan\nAdd sub.\n")
+        for host, resolves in (("codex", True), ("claude", False)):  # Codex authors get a Claude reviewer
+            ref = self.run_ref(self.ok("start", "T-1", "--kind", "code", "--scope", "isolated", "--host", host,
+                                       "--force"))
+            out = self.ok("plan-review-packet", "--run", ref, "--plan-file", "plan.md")
+            self.assertEqual("orchestrator_capabilities" in out, resolves, out)
 
     def test_tiers_are_validated(self):
         base = config.load(self.root)

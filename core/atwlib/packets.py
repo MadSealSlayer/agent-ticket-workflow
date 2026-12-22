@@ -8,10 +8,11 @@ The reviewer must not inherit the author's reasoning. A packet carries only:
   - in a discuss round, one `fixed:` or `disputed:` answer line per open item.
 It never carries the plan, other author notes, or a claim that tests pass.
 
-Discuss mode: when a delta reviewer tags an item `(repeat)` (still open after
-a fix), the author answers each open item and a new reviewer replies per item,
-`- [x] ... resolved` or `- [ ] ... not resolved: <reason>`. The reply is the
-next numbered report, so `accept_review` reads it like any other.
+Discuss mode: when the author disputes an item of any round, or a delta
+reviewer tags an item `(repeat)` (still open after a fix), the author answers
+each open item and a new reviewer replies per item, `- [x] ... resolved` or
+`- [ ] ... not resolved: <reason>`. The reply is the next numbered report, so
+`accept_review` reads it like any other.
 
 Each packet is bound to the diff's hash. A report is accepted only for a
 packet whose diff still matches the working tree, so any edit after the
@@ -379,12 +380,16 @@ def _next_after_open(run: dict, rnd: dict, open_items: list[str]) -> str:
     if discussed >= DISCUSS_ASK_AFTER:
         return (f"review has open blocking items after {discussed} discuss rounds - report them, and ask the "
                 f"user how to continue:{items}")
+    order = "the items of every angle, in packet order" if rnd.get("roster") else "in this order"
+    discuss = (f"write one `fixed: <how>` or `disputed: <why>` line per open item ({order}) to a file under "
+               ".atw/tmp/, then: atw review-packet --discuss <file>")
+    check = ("check each one against the code and fix the correct ones. Do not change the code for an item that "
+             "is wrong: dispute it")
     if rnd.get("discuss") or any("(repeat)" in i for i in open_items):
-        return ("review has open blocking items, and an item came back after a fix - discuss mode: fix what "
-                "you can, write one `fixed: <how>` or `disputed: <why>` line per open item (in this order) to "
-                f"a file under .atw/tmp/, then: atw review-packet --discuss <file> (discuss rounds so far: "
+        return (f"review has open blocking items - discuss mode: {check}. Then {discuss} (discuss rounds so far: "
                 f"{discussed} of {DISCUSS_ASK_AFTER}):{items}")
-    return f"review has open blocking items - fix them, then make a new packet:{items}"
+    return (f"review has open blocking items - {check}. With no dispute, make a new packet. With a dispute, "
+            f"{discuss}:{items}")
 
 
 def audit_next(run: dict) -> str | None:

@@ -80,6 +80,32 @@ class DiscussModeContract(unittest.TestCase):
             self.assertIn(needle, review, needle)
 
 
+    def test_a_wrong_finding_is_disputed_from_round_1_and_a_reviewer_closes_it(self):
+        review = flat(section(TICKET, "### 5. Clean-room review"))
+        self.assertIn("when you dispute an item of any round", review)
+        self.assertIn("Only after the reviewer marked a disputed item `resolved`, record", review)
+        for name, text in (("review step", review), ("AGENTS block", flat(AGENTS))):
+            self.assertIn("do not change the code for it", text, name)
+            self.assertRegex(text, r"until a reviewer marks the item `resolved`", name)
+
+
+class NoPinnedClaudeVersion(unittest.TestCase):
+
+    def test_shipped_files_name_a_family_and_not_a_version(self):
+        shipped = [p for d in ("core", "skills", "adapters", "templates", "experimental")
+                   for p in (REPO / d).rglob("*") if p.suffix in (".py", ".md", ".json")]
+        pinned = [p.relative_to(REPO).as_posix() for p in shipped
+                  if re.search(r"claude-(opus|sonnet|haiku|fable)-\d", p.read_text(encoding="utf-8"))]
+        self.assertEqual(pinned, [])
+
+    def test_the_skills_say_how_to_resolve_a_pattern(self):
+        for name, text in (("ticket", section(TICKET, "## Parallel mode")),
+                           ("plan-review", read("skills/plan-review/SKILL.md"))):
+            for needle in ("orchestrator_capabilities", "highest version number", "canRunChildTask: true",
+                           "from memory"):
+                self.assertIn(needle, flat(text), (name, needle))
+
+
 class OneSimplifyPass(unittest.TestCase):
 
     def test_simplify_runs_once_and_never_before_the_commit(self):
