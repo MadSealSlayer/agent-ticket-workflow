@@ -36,3 +36,18 @@ user is asked only when they cannot.
 - The answers are author text in a clean-room packet. One line per item keeps that small.
 - Only a delta round can be a discuss round. `--discuss` refuses `--whole` and a run without an
   earlier round that has open items.
+
+## Amendment (0.6.1): a wrong finding is disputed from round 1
+
+The text sent every open item of a round without `(repeat)` to "fix them". An author who followed
+it changed correct code for a wrong finding, and could dispute the finding only after it came back.
+`review-packet --discuss` already accepted such a round; only the instructions did not offer it.
+
+- The author checks each finding against the code. A correct one is fixed. A wrong one gets no code
+  change and a `disputed: <why>` answer, from the first review round on, also after an angle round.
+- The `accept-review` refusal, `atw status` and the Stop hook name both ways in every round.
+- The author never closes a finding. The gate stays unmet until a reviewer marks it resolved, and
+  only then is it recorded as `false-positive`.
+- The items of a discuss round have numbers (`D1`, `D2`). `accept-review` refuses a reply that
+  leaves out an item or gives no reason for `resolved`: silence never closes a finding.
+- The 5-round limit does not change. The plan review and the simplify pass stay advisory.

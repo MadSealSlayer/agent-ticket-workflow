@@ -40,6 +40,10 @@ per-project merge script.
   `parallel.tiers` (`agent` for a native `Agent` call, `delegate` for `delegate_task`), and
   `atw parallel tiers` prints them. Codex children keep `parallel.reviewers`. Adopted from the
   backend harness, where it made fan-out cheaper and faster.
+- **No pinned Claude version (0.6.1).** A pinned id goes stale with each model release. The
+  default Claude models for `delegate_task` are family patterns (`claude-opus-*`). ATW cannot list
+  models, so it prints the pattern and how to resolve it, and the session takes the newest id that
+  `orchestrator_capabilities` lists. A full id in a project's config stays valid.
 - **Fan-out rules are instruction text.** Explorers, investigation hypotheses, the findings
   cross-check and non-ticket rules live in the ticket skill and the AGENTS block. Gates act only
   on an open run.

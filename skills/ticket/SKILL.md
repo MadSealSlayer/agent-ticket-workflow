@@ -80,6 +80,13 @@ Rules for every dispatch:
   diff: plan reviewers, every angle and delta round, and the verifier. Never a Light or Standard
   model for a review. In the dispatch message, write one line for each child: its tier and the
   reason. Codex children keep the model from `parallel.reviewers`.
+
+  An `Agent` call takes the short name (`opus`). `delegate_task` needs a full model id: when the
+  config gives a family pattern (`claude-opus-*`, in `parallel.tiers` or `parallel.reviewers`),
+  call `orchestrator_capabilities` with `search: "<family>"` (for example `opus`) at dispatch.
+  Use the listed id that matches the pattern and has the highest version number, on a provider
+  with `canRunChildTask: true`. Never take the id from memory or from an earlier session. When
+  no id of the family is listed, use the step's fallback. A full id in the config is used as it is.
 - **How.** In T3 Code, a child of the other provider (`parallel.reviewers` in the config names
   it for your host), or one that needs a cancel, goes through `delegate_task` (`mode: "async"`,
   `isolation: "shared"`). Same-provider children are native calls in one message (Claude
@@ -385,13 +392,17 @@ others are native sub-agents). Do not edit files until all are back. Then accept
 - **Claude host:** the gate passes when every angle is accepted, or when at least two are and
   each missing one is recorded: `{{atw}} accept-review --missing <angle> --why "<what failed>"`.
   `--missing` is refused for an angle whose report exists with an open item: a finding is never
-  dropped. With fewer than two good reports, make one whole-diff packet instead:
+  dropped. With fewer than two readable reports, make one whole-diff packet instead:
   `{{atw}} review-packet --whole` (it replaces the angle round) and dispatch one reviewer.
-- **Codex and other hosts:** every angle must be accepted. If one fails, make one whole-diff
-  packet with `{{atw}} review-packet --whole`.
+- **Codex and other hosts:** every angle must be accepted. If a reviewer returns no readable
+  report, make one whole-diff packet with `{{atw}} review-packet --whole`.
 - If parallel mode goes off while an angle round is pending, also use `review-packet --whole`.
-- Open findings block the gate as usual; fix them and run a normal delta round 2. Only round 1
-  uses angles.
+- A report with open findings is a readable report. When any returned report has one, do not use
+  `--whole`, on any host and also when parallel mode goes off: give the packet of each angle with no
+  readable report to a new reviewer first (the diff did not change, so the packet is still valid).
+  When that fails too, tell the user which angle has no review and ask how to continue.
+  Open findings block the gate as usual. Fix or dispute each one, as below, and run round 2: a
+  normal delta round, or a discuss round when you dispute one. Only round 1 uses angles.
 
 **T3 Code route** (Claude Code only; also for the simplify packet in Step 4 and the
 verification packet in Step 5b). A reviewer from
@@ -429,18 +440,22 @@ the Claude `Agent` path above, on the same packet. If a report file was written 
 `accept-review` refuses it as unreadable, make a new packet and use the `Agent` path. Tell the
 user which route each round used.
 
-Open Critical or Warning items fail the gate. Fix them, re-run the gates, and make a new packet.
+Open Critical or Warning items fail the gate. A finding is a claim, not an order: check each one
+against the code first. If it is correct, fix it, re-run the gates, and make a new packet. If it is
+wrong, do not change the code for it: dispute it in discuss mode (below), from round 1 on. The
+gate stays unmet until a reviewer marks the item `resolved`; never close a finding yourself.
 Round 2+ packets are delta reviews. Run each delta round at once after the fix, without asking
 the user, also for a small fix: a round is cheap, and a wait for an answer costs more. Any edit
 after an accepted review makes it stale, by diff hash.
 
-**Discuss mode.** When a delta reviewer tags an item `(repeat)` (it was open in the previous
-round and the fix did not solve it), `accept-review` switches the loop to discuss mode. Fix what
-you can and re-run the gates. Then write one line per open item, in the order `accept-review`
-lists them, to a file under `.atw/tmp/`: `fixed: <how>` or `disputed: <why>`. Run
+**Discuss mode.** Use it when you dispute an item of any round, or when a delta reviewer tags an
+item `(repeat)` (it was open in the previous round and the fix did not solve it). Fix the correct
+items and re-run the gates; a round with only disputes needs no edit. Then write one line per open
+item, in the order `accept-review` lists them (after an angle round: the items of every angle, in
+packet order), to a file under `.atw/tmp/`: `fixed: <how>` or `disputed: <why>`. Run
 `{{atw}} review-packet --discuss <file>` and hand the packet to a **new** reviewer, the same way
 as any round. The reply is the next numbered report: accept it with `accept-review` as usual.
-For each item the reviewer marked `resolved` after a `disputed:` answer, record
+Only after the reviewer marked a disputed item `resolved`, record
 `{{atw}} decide --item "<item>" --verdict false-positive --why "<the reviewer's reason>"`, so a
 later round does not raise it again. Items still open mean one more discuss round. After 5
 discuss rounds with items still open, report them and ask the user how to continue.

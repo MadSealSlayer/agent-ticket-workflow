@@ -138,7 +138,9 @@ DEFAULTS: dict = {
     # other-provider agent for an author on each host (read by the skills).
     # `tiers` gives each Claude child a model by its task (`atw parallel tiers`):
     # `agent` for a native Agent call, `delegate` for delegate_task. A child of a
-    # `critical_areas` area moves from standard to critical.
+    # `critical_areas` area moves from standard to critical. A delegate_task
+    # model is a full id, or a family pattern (`claude-opus-*`) that the session
+    # resolves to the newest listed id at dispatch (parallel.model_hint).
     "parallel": {
         "default": "on",
         "max_children": 4,
@@ -146,12 +148,12 @@ DEFAULTS: dict = {
         "reviewers": {
             "claude": {"provider": "codex", "model": "gpt-6.2-sol",
                        "options": {"reasoningEffort": "medium", "serviceTier": "priority"}},
-            "codex": {"provider": "claudeAgent", "model": "claude-opus-5-5", "options": {"effort": "medium"}},
+            "codex": {"provider": "claudeAgent", "model": "claude-opus-*", "options": {"effort": "medium"}},
         },
         "tiers": {
-            "light": {"agent": "haiku", "delegate": "claude-haiku-5-5"},
-            "standard": {"agent": "sonnet", "delegate": "claude-sonnet-5-5"},
-            "critical": {"agent": "opus", "delegate": "claude-opus-5-5"},
+            "light": {"agent": "haiku", "delegate": "claude-haiku-*"},
+            "standard": {"agent": "sonnet", "delegate": "claude-sonnet-*"},
+            "critical": {"agent": "opus", "delegate": "claude-opus-*"},
         },
         "critical_areas": ["auth and permissions", "data writes and migrations",
                            "money, credits and limits", "production deploy"],

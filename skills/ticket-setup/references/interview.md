@@ -149,7 +149,8 @@ if it uses another runner; `[]` turns it off.
 on, a code plan gets a review by the other provider before approval, review round 1 runs from
 several angles (`parallel.angles`), and read-only work may fan out when a few direct reads cannot answer a question (at most
 `parallel.max_children` children). The other provider is named per host in `parallel.reviewers`; confirm the ids
-against the host (T3 Code `orchestrator_capabilities`). Recommend `on`, with the `plan-review`
+against the host (T3 Code `orchestrator_capabilities`). Keep a family pattern (`claude-opus-*`) as it
+is: the session resolves it to the newest listed id at dispatch. Recommend `on`, with the `plan-review`
 skill installed; with it off, the skill is optional. Outside T3 Code there is no other provider,
 so each code plan records a skip. Claude children get a model by tier (`parallel.tiers`:
 light, standard, critical). Ask which areas of this project are critical

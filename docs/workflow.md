@@ -126,7 +126,7 @@ the approved plan. The run cannot close until every id passes.
    A pure refactor records `atw red --none --why "..."` instead.
 4. **Implement**, then `atw gate tests lint deps`. `gate` always runs fresh. Run it again after
    your last edit, because any edit makes the saved results stale.
-5. **Review clean-room** (next section). Fix every Critical and Warning, then gate again.
+5. **Review clean-room** (next section). Fix or dispute every Critical and Warning, then gate again.
 6. **Update project context** if the architecture changed, then `atw close`.
 
 Why behavioral red matters: a test that fails only because a function is missing turns green
@@ -157,11 +157,14 @@ The reviewer works through five checks:
 
 New problems that the diff introduces block the gate. Bugs that already existed go to a backlog
 and do not block. Later rounds review only the open items and the lines changed since then.
-The next round runs at once after a fix, without asking the user. When a finding comes back
-after a fix (the reviewer tags it `(repeat)`), the loop switches to discuss mode: the author
-answers each open item with `fixed:` or `disputed:`, and a new reviewer replies per item,
-`resolved` or `not resolved`. The reply is the next numbered report, so the gate reads it
-unchanged. The user is asked only after 5 discuss rounds with items still open (ADR 0022).
+The author checks each finding against the code. A correct one gets a fix. A wrong one gets no
+code change: the author disputes it, from the first round on.
+The next round runs at once, without asking the user. When the author disputes a finding, or when
+one comes back after a fix (the reviewer tags it `(repeat)`), the loop is in discuss mode: the
+author answers each open item with `fixed:` or `disputed:`, and a new reviewer replies per item,
+`resolved` or `not resolved`, with a reason. `accept-review` refuses a reply that leaves out an
+item, so the gate stays unmet until a reviewer marks each item resolved. The user is asked only
+after 5 discuss rounds with items still open (ADR 0022).
 `atw accept-review` checks the packet hash and the report headings. A report must contain both
 severity headings, so an empty report cannot pass as a clean one.
 

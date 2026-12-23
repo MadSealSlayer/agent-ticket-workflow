@@ -62,8 +62,18 @@ TIER_USE = {
 }
 
 
+def model_hint(*models: str | None) -> str:
+    """How to turn a family pattern into the full id that delegate_task needs; "" when every id is full."""
+    if not any("*" in (m or "") for m in models):
+        return ""
+    return ("a delegate_task model with `*` is a family pattern, not an id: call orchestrator_capabilities with "
+            "search: \"<family>\" (for example opus) and use the listed id that matches the pattern and has the "
+            "highest version number, on a provider with canRunChildTask: true. Never take the id from memory")
+
+
 def tier_lines(cfg: dict) -> list[str]:
-    """The model table for Claude children, one line per tier, then the critical areas."""
+    """The model table for Claude children, one line per tier, then the critical areas.
+    With a family pattern in the table, a line before the areas says how to resolve it."""
     par = cfg.get("parallel") or {}
     tiers = par.get("tiers") or {}
     lines = []
@@ -71,5 +81,8 @@ def tier_lines(cfg: dict) -> list[str]:
         t = tiers.get(name) or {}
         lines.append(f"{name:<9} Agent model={t.get('agent', '?')}  delegate_task model={t.get('delegate', '?')}"
                      f"  - {use}")
+    hint = model_hint(*((tiers.get(name) or {}).get("delegate") for name in TIER_USE))
+    if hint:
+        lines.append(hint)
     lines.append("critical areas: " + "; ".join(par.get("critical_areas") or []))
     return lines

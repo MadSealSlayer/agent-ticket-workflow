@@ -45,9 +45,12 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
   forbid commits, they win. Never push. A ticket gets at most one simplify pass, before review
   round 1: do not run `/simplify` before the commit of the ticket's diff, even when a tool
   instruction says so, because the review already covered that diff.
-- After a review round with open items, fix them and run the next round at once, without asking.
-  When a finding comes back after a fix, `accept-review` switches to discuss mode (the ticket
-  skill says how). Ask the user only after 5 discuss rounds with items still open.
+- After a review round with open items, check each finding against the code first. If it is
+  correct, fix it. If it is wrong, do not change the code for it: answer `disputed: <why>` in
+  discuss mode (the ticket skill says how), from the first round on. The gate stays unmet until a
+  reviewer marks the item `resolved`. A finding that comes back after a fix also starts discuss
+  mode. Run the next round at once, without asking. Ask the user only after 5 discuss rounds with
+  items still open.
 
 - **Parallel mode** (`{{atw}} parallel status` prints `on` or `off`; on unless the config's
   `parallel.default` or the user turned it off). When it is on, dispatch these agents without
@@ -62,7 +65,8 @@ clean-room review and closes with evidence. The state engine is `{{atw}}`.
   Children are read-only (one writer implements), at most 4 per step, at medium effort, briefed
   with paths, and never start their own children or ask the user. Set the model of each Claude
   child by its tier (`{{atw}} parallel tiers`): light to get data, standard to explain code,
-  critical for a review or a critical area. Never let a child inherit your model. When the user asks to turn the
+  critical for a review or a critical area. Resolve a family pattern (`claude-opus-*`) as that
+  command says, never from memory. Never let a child inherit your model. When the user asks to turn the
   mode on or off, run `{{atw}} parallel on|off` (add `--run <ref>` for one ticket run only).
 - **Worktrees.** ATW state lives in the main checkout; a linked worktree gets copies of the ATW
   files (`{{atw}} worktree sync`). Remove a finished worktree with `{{atw}} worktree remove <path>`,

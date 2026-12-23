@@ -8,10 +8,11 @@ The reviewer must not inherit the author's reasoning. A packet carries only:
   - in a discuss round, one `fixed:` or `disputed:` answer line per open item.
 It never carries the plan, other author notes, or a claim that tests pass.
 
-Discuss mode: when a delta reviewer tags an item `(repeat)` (still open after
-a fix), the author answers each open item and a new reviewer replies per item,
-`- [x] ... resolved` or `- [ ] ... not resolved: <reason>`. The reply is the
-next numbered report, so `accept_review` reads it like any other.
+Discuss mode: when the author disputes an item of any round, or a delta
+reviewer tags an item `(repeat)` (still open after a fix), the author answers
+each open item and a new reviewer replies per item, `- [x] D1 - resolved:
+<reason>` or `- [ ] D1 - ... not resolved: <reason>`. The reply is the next
+numbered report. `accept_review` also refuses it when an item has no reply.
 
 Each packet is bound to the diff's hash. A report is accepted only for a
 packet whose diff still matches the working tree, so any edit after the
@@ -183,6 +184,9 @@ def _pending_roster(run: dict) -> dict | None:
 
 
 DISCUSS_ASK_AFTER = 5
+_REPLY = re.compile(r"^\s*-\s*\[([xX\s])\]\s*`?D(\d+)\b(.*)$", re.MULTILINE)
+_RESOLVED = re.compile(r"`?\s*[-:]\s*`?resolved:\s*\S", re.IGNORECASE)
+_LABEL = re.compile(r"^((?:Critical|Warning): )D\d+\s*[-:]\s*")
 _ANSWER = re.compile(r"^\s*(?:[-*]\s*)?((?:fixed|disputed):\s*\S.*?)\s*$", re.MULTILINE)
 
 
@@ -211,7 +215,18 @@ def _discuss_answers(run: dict, answers_file: Path) -> list[tuple[str, str]]:
         raise state.RunError(
             f"the answers file needs one `fixed:` or `disputed:` line per open item, in this order "
             f"({len(answers)} found, {len(items)} open):\n  " + "\n  ".join(items))
-    return list(zip(items, answers))
+    # The label of an earlier discuss round goes: this round numbers the items again.
+    return [(_LABEL.sub(r"\1", item), answer) for item, answer in zip(items, answers)]
+
+
+def _unanswered(text: str, parsed: dict, count: int) -> list[str]:
+    """Items of a discuss round with no usable reply: resolved with a reason, or open where it blocks."""
+    replied = {int(n) for mark, n, rest in _REPLY.findall(text) if mark in "xX" and _RESOLVED.match(rest)}
+    for item in parsed["critical_open"] + parsed["warning_open"]:
+        m = re.match(r"`?D(\d+)\b", item)
+        if m:
+            replied.add(int(m.group(1)))
+    return [f"D{n}" for n in range(1, count + 1) if n not in replied]
 
 
 def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False,
@@ -244,7 +259,8 @@ def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False,
     delta = ""
     if rounds:
         prev = _last_answered(rounds)
-        prev_open = _open_items(prev)
+        prev_open = [f"D{k} - {item}" for k, (item, _) in enumerate(pairs, 1)] if pairs is not None \
+            else _open_items(prev)
         delta = (
             "\n## Delta mode (round {n})\n\n"
             "Review ONLY: (1) whether each open item below is resolved, and (2) the lines that changed "
@@ -254,15 +270,17 @@ def review_packet(root: Path, cfg: dict, run: dict, whole: bool = False,
                  items="\n".join(f"- {i}" for i in prev_open) or "- (none recorded)")
     if pairs is not None:
         answers_path = d / f"review-{n}.discuss.md"
-        answers_path.write_text("".join(f"- {item}\n  {answer}\n" for item, answer in pairs),
+        answers_path.write_text("".join(f"- D{k} - {item}\n  {answer}\n"
+                                        for k, (item, answer) in enumerate(pairs, 1)),
                                 encoding="utf-8", newline="\n")
         delta += (
             "\n## Discuss round\n\n"
             "The author answered each open item above in `{path}`, with `fixed: <how>` or "
-            "`disputed: <why>`. For each item, decide from the code and the answer: `resolved` or "
-            "`not resolved: <reason>`. A dispute is resolved when the answer shows that the finding does "
-            "not hold. In the report, write a resolved item as `- [x] ... resolved` and an open item as "
-            "`- [ ] ... not resolved: <reason>`, under its own heading. Also check the lines that changed "
+            "`disputed: <why>`. For each item, decide from the code and the answer: "
+            "`resolved: <reason>` or `not resolved: <reason>`. A dispute is resolved when the answer shows that the finding does "
+            "not hold. Reply to every item by its number: the report is refused when one has no reply. Write "
+            "a resolved item as `- [x] D1 - resolved: <reason>`, and an open item as `- [ ] D1 - <location and "
+            "problem> - not resolved: <reason>` under its Critical or Warning heading. Also check the lines that changed "
             "since the previous round, and add any new Critical or Warning item as open.\n"
         ).format(path=util.rel(root, answers_path))
 
@@ -309,7 +327,7 @@ finding as a `- [ ]` checkbox.
     packet_path.write_text(body, encoding="utf-8", newline="\n")
     rounds.append({"round": n, "packet_id": packet_id, "diff_sha": sha, "created_at": util.now_iso(),
                    "packet": util.rel(root, packet_path), "report": util.rel(root, report_path),
-                   **({"discuss": True} if pairs is not None else {})})
+                   **({"discuss": True, "discuss_items": len(pairs)} if pairs is not None else {})})
     state.save(root, run)
     return {"round": n, "packet_id": packet_id, "packet": util.rel(root, packet_path),
             "report": util.rel(root, report_path), "patch": util.rel(root, patch_path), "diff_sha": sha,
@@ -338,6 +356,15 @@ def accept_review(root: Path, cfg: dict, run: dict, report_path: Path,
                              "an unreadable report is never treated as clean")
     if rnd["diff_sha"] != gates.diff_sha(root, cfg, run):
         raise state.RunError("the diff changed after this packet was made - run `atw review-packet` again")
+    if rnd.get("discuss") and not rnd.get("discuss_items"):
+        raise state.RunError("this discuss packet has no numbered items (an earlier version made it) - run "
+                             "`atw review-packet --discuss <file>` again")
+    unanswered = _unanswered(text, parsed, rnd.get("discuss_items") or 0)
+    if unanswered:
+        raise state.RunError(
+            f"the discuss report has no reply for {', '.join(unanswered)} - each item needs `- [x] D1 - resolved: "
+            "<reason>`, or an open `- [ ] D1 - ... not resolved: <reason>` under Critical or Warning. Do not "
+            "write the reply yourself: run the same `atw review-packet --discuss <file>` with a new reviewer")
     open_items = [f"Critical: {i}" for i in parsed["critical_open"]] + [f"Warning: {i}" for i in parsed["warning_open"]]
     (angle[1] if angle else rnd)["open_items"] = open_items
     rnd["reviewer"] = reviewer
@@ -379,12 +406,16 @@ def _next_after_open(run: dict, rnd: dict, open_items: list[str]) -> str:
     if discussed >= DISCUSS_ASK_AFTER:
         return (f"review has open blocking items after {discussed} discuss rounds - report them, and ask the "
                 f"user how to continue:{items}")
+    order = "the items of every angle, in packet order" if rnd.get("roster") else "in this order"
+    discuss = (f"write one `fixed: <how>` or `disputed: <why>` line per open item ({order}) to a file under "
+               ".atw/tmp/, then: atw review-packet --discuss <file>")
+    check = ("check each one against the code and fix the correct ones. Do not change the code for an item that "
+             "is wrong: dispute it")
     if rnd.get("discuss") or any("(repeat)" in i for i in open_items):
-        return ("review has open blocking items, and an item came back after a fix - discuss mode: fix what "
-                "you can, write one `fixed: <how>` or `disputed: <why>` line per open item (in this order) to "
-                f"a file under .atw/tmp/, then: atw review-packet --discuss <file> (discuss rounds so far: "
+        return (f"review has open blocking items - discuss mode: {check}. Then {discuss} (discuss rounds so far: "
                 f"{discussed} of {DISCUSS_ASK_AFTER}):{items}")
-    return f"review has open blocking items - fix them, then make a new packet:{items}"
+    return (f"review has open blocking items - {check}. With no dispute, make a new packet. With a dispute, "
+            f"{discuss}:{items}")
 
 
 def audit_next(run: dict) -> str | None:
